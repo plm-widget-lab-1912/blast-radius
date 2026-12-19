@@ -10,7 +10,6 @@
 // Run with --help for every option.
 import fs from 'node:fs';
 import path from 'node:path';
-import readline from 'node:readline';
 import { parseArgs } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import {
@@ -63,12 +62,34 @@ export const consoleLog = {
 };
 
 // ---------------------------------------------------------------- input
-function promptHidden(question) {
-  if (!process.stdin.isTTY) return Promise.reject(new SeedError(`${question.trim()} No terminal to ask in: set the environment variable instead.`));
+// Reads a secret from the terminal in raw mode: nothing typed or pasted is
+// echoed (one * per character), on Windows, macOS and Linux alike.
+export function promptHidden(question, stdin = process.stdin, out = process.stdout) {
+  if (!stdin.isTTY || typeof stdin.setRawMode !== 'function') {
+    return Promise.reject(new SeedError(`${question.trim()} No terminal to ask in: set the environment variable instead.`));
+  }
   return new Promise((resolve) => {
-    const rl = readline.createInterface({ input: process.stdin, output: process.stdout, terminal: true });
-    rl._writeToOutput = (s) => { if (s.startsWith(question) || s === '\r\n' || s === '\n') process.stdout.write(s); };
-    rl.question(question, (answer) => { rl.close(); process.stdout.write('\n'); resolve(answer); });
+    let buf = '';
+    out.write(question);
+    const cleanup = () => { stdin.removeListener('data', onData); stdin.setRawMode(false); stdin.pause(); };
+    const onData = (chunk) => {
+      const text = String(chunk).replace(/\x1b\[20[01]~/g, '');   // bracketed-paste markers
+      for (const ch of text) {
+        if (ch === '\r' || ch === '\n') { cleanup(); out.write('\n'); resolve(buf); return; }
+        if (ch === '\u0003') { cleanup(); out.write('\n'); process.exit(130); }      // Ctrl+C
+        if (ch === '\u0008' || ch === '\u007f') {                                    // Backspace
+          if (buf.length) { buf = [...buf].slice(0, -1).join(''); out.write('\b \b'); }
+          continue;
+        }
+        if (ch < ' ' || ch === '\x1b') continue;
+        buf += ch;
+        out.write('*');
+      }
+    };
+    stdin.setEncoding('utf8');
+    stdin.setRawMode(true);
+    stdin.resume();
+    stdin.on('data', onData);
   });
 }
 
@@ -91,6 +112,9 @@ export function loadConfig(file) {
   for (const k of keys) {
     const u = users[k];
     if (!u.username) throw new SeedError(`Config: users.${k}.username is missing.`, { exit: 2 });
+    if (/^(your[._-]?login|colleague[._-]?login|second[._-]?id[._-]?login|service[._-]?user)$/i.test(u.username)) {
+      throw new SeedError(`Config: users.${k}.username is still the example "${u.username}". Put the username you sign in to 3DEXPERIENCE with.`, { exit: 2 });
+    }
     if ('password' in u) throw new SeedError(`Config: users.${k} has a "password". Remove it; use an environment variable (passwordEnv) or the prompt.`, { exit: 2 });
     u.auth = u.auth || 'password';
     if (!['password', 'batch'].includes(u.auth)) throw new SeedError(`Config: users.${k}.auth must be "password" or "batch".`, { exit: 2 });

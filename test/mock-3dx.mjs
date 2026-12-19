@@ -21,6 +21,7 @@ export function startMock({ users, tenant = 'R1000000000001', options = {} } = {
     releaseNeedsChildren: true,
     approveCompletes: true,    // approving moves In Approval -> Complete directly
     apiAnswers401: false,      // API calls get 401 instead of a redirect to 3DPassport
+    loginFailHtml: false,      // a refused login returns the HTML login page (cloud behaviour)
     ...options
   };
   const db = { items: new Map(), inst: new Map(), cas: new Map(), docs: new Map(), cc: new Set(), usedPn: new Set(), writes: 0, calls: [] };
@@ -75,7 +76,11 @@ export function startMock({ users, tenant = 'R1000000000001', options = {} } = {
       const u = users[form.get('username')];
       if (!lts.has(lt)) return send(res, 400, { response: 'error', errorMsg: 'Invalid login ticket' });
       lts.delete(lt);
-      if (!u || u.password !== form.get('password')) return send(res, 401, { response: 'error', errorMsg: 'Invalid username or password' });
+      if (!u || u.password !== form.get('password')) {
+        // Cloud 3DPassport re-renders its HTML login page (with a fresh lt) instead of an error code.
+        if (opts.loginFailHtml) return send(res, 200, `<!DOCTYPE html><html><head><title>Login | 3DEXPERIENCE ID</title></head><body><script>var c={"lt":"LT-${uid()}"}</script></body></html>`);
+        return send(res, 401, { response: 'error', errorMsg: 'Invalid username or password' });
+      }
       if (u.sso) return send(res, 200, { response: 'redirect', errorMsg: 'Use your identity provider to sign in' });
       const tgt = 'TGT-' + uid(); tgts.set(tgt, form.get('username'));
       return send(res, 200, { response: 'success', x3ds_service_redirect_url: '' }, { 'Set-Cookie': `CASTGC=${tgt}; Path=/passport; HttpOnly` });

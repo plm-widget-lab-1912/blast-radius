@@ -143,7 +143,10 @@ export async function passwordLogin(jar, passportUrl, username, password) {
     form: { lt: t.data.lt, username, password, rememberMe: 'no' }
   });
   if (!jar.has(p, /^CASTGC/)) {
-    throw new SeedError(`Login refused for "${username}": ${errorText(r)}. ` +
+    // A refused login re-renders 3DPassport's HTML login page; say that instead of dumping it.
+    const page = /<(!doctype|html|head|body)\b/i.test(r.text || '') || /\"lt\"\s*:/.test(r.text || '');
+    const why = page ? 'the username or password was not accepted (3DPassport showed its login page again)' : errorText(r);
+    throw new SeedError(`Login refused for "${username}": ${why}. Check the username (the one on your 3DEXPERIENCE ID profile, or your email) and password. ` +
       'If this platform uses SSO or two-factor sign-in, password login cannot work: use a batch service ' +
       '(auth: "batch" in the config) or a local account without SSO.');
   }

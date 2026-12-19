@@ -274,6 +274,16 @@ test('sign-in and config errors are explained', async () => {
   } finally { await mock.close(); }
 });
 
+test('example username and an HTML login page get plain-language errors', async () => {
+  const mock = await startMock({ users: USERS, options: { loginFailHtml: true } });
+  try {
+    await assert.rejects(run(mock, ['--dry-run'], { users: { main: { username: 'your.login', collabSpace: CS } } }), /still the example "your.login"/);
+    process.env.BR_PW_MAIN = 'wrong';
+    await assert.rejects(run(mock, ['--dry-run'], { users: { main: { username: 'keman', collabSpace: CS } } }),
+      (e) => /username or password was not accepted/.test(e.message) && !/<html|DOCTYPE|LT-/i.test(e.message));
+  } finally { process.env.BR_PW_MAIN = 'pw-keman'; await mock.close(); }
+});
+
 test('3DPassport is found from the 3DSpace redirect; batch-service login works', async () => {
   const mock = await startMock({ users: USERS });
   try {
