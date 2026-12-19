@@ -42,12 +42,12 @@
             function boot() {
                 var link = document.createElement('link');
                 link.rel = 'stylesheet';
-                link.href = base + CSS + '?v=2';
+                link.href = base + CSS + '?v=3';
                 document.getElementsByTagName('head')[0].appendChild(link);
                 (function next(i) {
                     if (i >= FILES.length) return window.DX.start(window.Lesson8);
                     var s = document.createElement('script');
-                    s.src = base + FILES[i] + '?v=2';
+                    s.src = base + FILES[i] + '?v=3';
                     s.onload = function () { next(i + 1); };
                     s.onerror = function () { ((w && w.body) || document.body).innerHTML = 'Cannot load ' + base + FILES[i]; };
                     document.getElementsByTagName('head')[0].appendChild(s);

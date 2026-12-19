@@ -1,7 +1,11 @@
 # Learning path: from an empty widget to Blast Radius
 
 Each lesson is one runnable widget that adds one idea to the previous one.
-Open it in a browser, or paste its URL into 3DDashboard > Run Your App:
+One address runs all of them, with a lesson picker at the top:
+
+`https://plm-widget-lab-1912.github.io/blast-radius/learn/widget.html`
+
+Or open a single lesson in a browser, or paste its URL into 3DDashboard > Run Your App:
 
 `https://plm-widget-lab-1912.github.io/blast-radius/learn/<lesson>/widget.html`
 

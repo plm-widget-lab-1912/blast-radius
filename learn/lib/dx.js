@@ -20,7 +20,11 @@
 (function () {
   'use strict';
 
-  var inDashboard = typeof widget !== 'undefined' && widget && typeof widget.addEvent === 'function';
+  // The tile. Normally the dashboard's global `widget`; the lesson picker
+  // (learn/widget.html) runs lessons inside its own tile and hands each one a
+  // stand-in through window.LESSON_WIDGET.
+  var W = window.LESSON_WIDGET || (typeof widget !== 'undefined' ? widget : null);
+  var inDashboard = !!W && typeof W.addEvent === 'function';
   var ENG = '/resources/v1/modeler/dseng/dseng:EngItem';
   var MASK = 'dsmveng:EngItemMask.Details';
 
@@ -35,10 +39,10 @@
   };
 
   // ------------------------------------------------------------------ Lesson 0
-  DX.body = function () { return inDashboard ? widget.body : document.getElementById('root'); };
+  DX.body = function () { return inDashboard ? W.body : document.getElementById('root'); };
 
   DX.setTitle = function (t) {
-    if (inDashboard) widget.setTitle(t); else document.title = t;
+    if (inDashboard) W.setTitle(t); else document.title = t;
   };
 
   DX.esc = function (s) {
@@ -56,20 +60,20 @@
       } catch (e) { fail(e); }
     }
     run();
-    if (inDashboard) widget.addEvent('onRefresh', run);
+    if (inDashboard) W.addEvent('onRefresh', run);
   };
 
   // ------------------------------------------------------------------ Lesson 1
   // Preferences: the tile's value first, then a browser copy (works outside a dashboard).
   DX.getPref = function (name, fallback) {
     var v = null;
-    if (inDashboard) { try { v = widget.getValue(name); } catch (e) { v = null; } }
+    if (inDashboard) { try { v = W.getValue(name); } catch (e) { v = null; } }
     if (v == null || v === '') { try { v = window.localStorage.getItem('learn:' + name); } catch (e) { v = null; } }
     return (v == null || v === '') ? (fallback === undefined ? null : fallback) : v;
   };
 
   DX.setPref = function (name, value) {
-    if (inDashboard) { try { widget.setValue(name, value); } catch (e) { /* not declared */ } }
+    if (inDashboard) { try { W.setValue(name, value); } catch (e) { /* not declared */ } }
     try { window.localStorage.setItem('learn:' + name, value); } catch (e) { /* storage blocked */ }
   };
 
@@ -96,7 +100,7 @@
   DX.platformId = function () {
     return DX.amd(['DS/PlatformAPI/PlatformAPI']).then(function (m) {
       var id = null;
-      if (inDashboard) { try { id = widget.getValue('x3dPlatformId'); } catch (e) { id = null; } }
+      if (inDashboard) { try { id = W.getValue('x3dPlatformId'); } catch (e) { id = null; } }
       return id || m[0].getTenant() || null;
     });
   };

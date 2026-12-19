@@ -1,0 +1,194 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd">
+<!--
+    All ten lessons in one tile, with a lesson picker at the top.
+
+    In 3DDashboard: the picker fetches the chosen lesson's widget.html, takes its
+    style and script, and runs them in the area below the picker. The lesson gets a
+    stand-in `widget` that behaves like the tile (body = that area, the tile's
+    preferences, its events), so it runs exactly as it would alone.
+    In a browser: the lesson opens in a frame below the picker.
+
+    This file is not a lesson. The lessons are the folders next to it.
+-->
+<html xmlns="http://www.w3.org/1999/xhtml" xmlns:widget="http://www.netvibes.com/ns/">
+    <head>
+        <title>Widget lessons</title>
+        <meta http-equiv="Content-Type" content="text/html; charset=utf-8" />
+        <meta name="author" content="Widget Lab" />
+        <meta name="description" content="Ten small widgets, from an empty file to Blast Radius, with a lesson picker." />
+        <meta name="apiVersion" content="1.3" />
+
+        <!-- Every lesson's preferences, declared once here, because the lessons run inside this tile. -->
+        <widget:preferences>
+            <widget:preference name="lesson" type="hidden" defaultValue="0" />
+            <widget:preference name="greeting" type="text" label="Lesson 1: Greeting" defaultValue="Hello" />
+            <widget:preference name="accent" type="list" label="Lesson 1: Accent colour" defaultValue="blue">
+                <widget:option value="blue" label="Blue" />
+                <widget:option value="green" label="Green" />
+                <widget:option value="orange" label="Orange" />
+            </widget:preference>
+            <widget:preference name="showTime" type="boolean" label="Lesson 1: Show the time" defaultValue="true" />
+            <widget:preference name="textSize" type="range" label="Lesson 1: Text size" defaultValue="14" min="10" max="24" step="1" />
+            <widget:preference name="clicks" type="hidden" defaultValue="0" />
+            <widget:preference name="securityContext" type="hidden" defaultValue="" />
+            <widget:preference name="maxDepth" type="range" label="Lessons 5 to 9: Levels to walk up" defaultValue="6" min="1" max="10" step="1" />
+            <widget:preference name="caScan" type="text" label="Lessons 6 to 9: Newest Change Actions to check" defaultValue="50" />
+            <widget:preference name="dataSource" type="list" label="Lessons 8 and 9: Data source" defaultValue="auto">
+                <widget:option value="auto" label="Automatic (3DSpace if available)" />
+                <widget:option value="live" label="3DSpace" />
+                <widget:option value="demo" label="Demo data" />
+            </widget:preference>
+        </widget:preferences>
+
+        <style type="text/css">
+            .lp-bar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 8px 12px; background: #f1f4f6; border-bottom: 1px solid #d5dde2; font: 13px Arial, sans-serif; color: #24313a; }
+            .lp-bar select { font-size: 13px; padding: 3px; max-width: 100%; }
+            .lp-bar button { font-size: 13px; padding: 3px 9px; cursor: pointer; }
+            .lp-bar a { color: #1f6feb; font-size: 12px; margin-left: auto; }
+            .lp-what { width: 100%; color: #6b7880; font-size: 12px; }
+            .lp-frame { width: 100%; height: 80vh; border: 0; display: block; }
+        </style>
+
+        <script type="text/javascript">
+        //<![CDATA[
+        (function () {
+            'use strict';
+
+            var LESSONS = [
+                ['00-hello', 'The smallest widget', 'The file format, the widget object, lifecycle events'],
+                ['01-preferences', 'Preferences', 'Settings the user changes on the tile'],
+                ['02-who-and-where', 'Who and where', 'Platform modules: the current user, the 3DSpace address'],
+                ['03-first-call', 'First REST call', 'WAFData, the security context, an item search'],
+                ['04-drag-and-drop', 'Drag and drop', 'Dropping a part from another app (3DXContent)'],
+                ['05-where-used', 'Where-used', 'The CSRF token; walking up to the top-level products'],
+                ['06-collisions', 'Collisions', 'Open Change Actions that touch those parts'],
+                ['07-vue', 'Vue', 'The screen as a Vue app with one reactive store'],
+                ['08-adapters', 'Adapters', 'One engine, live or demo data'],
+                ['09-first-write', 'First write', 'Creating a Change Action: CSRF token, POST, PATCH']
+            ];
+
+            var real = (typeof widget !== 'undefined' && widget && typeof widget.addEvent === 'function') ? widget : null;
+            var base = ((real && real.uwaUrl) || window.location.href).replace(/[?#].*$/, '').replace(/[^\/]*$/, '');
+            var current = null;     // the stand-in widget of the lesson on screen
+            var area = null, styleEl = null, index = 0;
+
+            function pref(name, fallback) {
+                var v = null;
+                if (real) { try { v = real.getValue(name); } catch (e) { v = null; } }
+                else { try { v = window.localStorage.getItem('learn:' + name); } catch (e) { v = null; } }
+                return v == null || v === '' ? fallback : v;
+            }
+            function savePref(name, value) {
+                if (real) { try { real.setValue(name, value); } catch (e) { /* not declared */ } }
+                else { try { window.localStorage.setItem('learn:' + name, value); } catch (e) { /* blocked */ } }
+            }
+            function lessonUrl(i) { return base + LESSONS[i][0] + '/widget.html'; }
+
+            // A stand-in for the tile, given to one lesson. Its body is a fresh element,
+            // so a lesson still busy after you switch away draws into nothing.
+            function standIn(url, host) {
+                var handlers = {};
+                var p = {
+                    id: real.id,
+                    uwaUrl: url,
+                    body: host,
+                    setTitle: function (t) { real.setTitle(t); },
+                    getValue: function (name) { return real.getValue(name); },
+                    setValue: function (name, value) { return real.setValue(name, value); },
+                    addEvent: function (name, fn) {
+                        (handlers[name] = handlers[name] || []).push(fn);
+                        // The tile loaded long ago: a lesson's onLoad runs straight away.
+                        if (name === 'onLoad') setTimeout(function () { if (current === p) fn(); }, 0);
+                    },
+                    fire: function (name) {
+                        var list = handlers[name] || [];
+                        for (var i = 0; i < list.length; i++) { try { list[i](); } catch (e) { /* the lesson shows its own errors */ } }
+                    }
+                };
+                return p;
+            }
+
+            // In the tile: fetch the lesson, run its style and script here.
+            function runInTile(i) {
+                var url = lessonUrl(i);
+                var host = document.createElement('div');
+                area.innerHTML = '';
+                area.appendChild(host);
+                host.innerHTML = '<div style="padding:12px;font:13px Arial,sans-serif">Loading ' + LESSONS[i][1] + '...</div>';
+                current = null;
+                fetch(url + '?v=3', { cache: 'no-cache' }).then(function (r) {
+                    if (!r.ok) throw new Error('HTTP ' + r.status + ' for ' + url);
+                    return r.text();
+                }).then(function (src) {
+                    if (index !== i) return;   // another lesson was picked meanwhile
+                    var css = /<style[^>]*>([\s\S]*?)<\/style>/.exec(src);
+                    var js = /<!\[CDATA\[([\s\S]*?)\/\/\]\]>/.exec(src);
+                    if (!js) throw new Error('No script found in ' + url);
+                    styleEl.textContent = css ? css[1] : '';
+                    host.innerHTML = '';
+                    current = standIn(url, host);
+                    window.LESSON_WIDGET = current;   // lib/dx.js uses it in Lessons 5 to 9
+                    new Function('widget', js[1])(current);
+                }).then(null, function (e) {
+                    host.innerHTML = '<div style="padding:12px;color:#a12020;font:13px Arial,sans-serif">' + String(e.message || e) + '</div>';
+                });
+            }
+
+            // In a browser: the lesson as its own page, in a frame.
+            function runInFrame(i) {
+                area.innerHTML = '<iframe class="lp-frame" src="' + lessonUrl(i) + '"></iframe>';
+            }
+
+            function show(i) {
+                index = Math.max(0, Math.min(LESSONS.length - 1, i));
+                savePref('lesson', String(index));
+                var bar = document.getElementById('lp-bar-' + (real ? real.id : 'page'));
+                bar.querySelector('select').value = String(index);
+                bar.querySelector('.lp-what').textContent = LESSONS[index][2];
+                bar.querySelector('a').href = lessonUrl(index);
+                if (real) runInTile(index); else runInFrame(index);
+            }
+
+            function start() {
+                var body = real ? real.body : document.getElementById('root');
+                var id = 'lp-bar-' + (real ? real.id : 'page');
+                var options = '';
+                for (var i = 0; i < LESSONS.length; i++) options += '<option value="' + i + '">Lesson ' + i + ': ' + LESSONS[i][1] + '</option>';
+                body.innerHTML = '<div class="lp-bar" id="' + id + '">' +
+                    '<button type="button" class="lp-prev" title="Previous lesson">\u25c0</button>' +
+                    '<select>' + options + '</select>' +
+                    '<button type="button" class="lp-next" title="Next lesson">\u25b6</button>' +
+                    '<a target="_blank" rel="noopener">Open this lesson alone</a>' +
+                    '<div class="lp-what"></div></div><div class="lp-area"></div>';
+                var bar = body.querySelector('.lp-bar');
+                area = body.querySelector('.lp-area');
+                styleEl = document.createElement('style');
+                styleEl.type = 'text/css';
+                document.getElementsByTagName('head')[0].appendChild(styleEl);
+                bar.querySelector('select').onchange = function () { show(parseInt(this.value, 10)); };
+                bar.querySelector('.lp-prev').onclick = function () { show(index - 1); };
+                bar.querySelector('.lp-next').onclick = function () { show(index + 1); };
+                show(parseInt(pref('lesson', '0'), 10) || 0);
+            }
+
+            if (real) {
+                real.addEvent('onLoad', start);
+                // Pass the tile's events on to the lesson on screen.
+                var events = ['onRefresh', 'onResize', 'endEdit', 'onSearch', 'onResetSearch'];
+                for (var k = 0; k < events.length; k++) {
+                    (function (name) { real.addEvent(name, function () { if (current) current.fire(name); }); })(events[k]);
+                }
+            } else if (document.readyState === 'loading') {
+                document.addEventListener('DOMContentLoaded', start);
+            } else {
+                start();
+            }
+        })();
+        //]]>
+        </script>
+    </head>
+    <body>
+        <div id="root"><p>Loading...</p></div>
+    </body>
+</html>
