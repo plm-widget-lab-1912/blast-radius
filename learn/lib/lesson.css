@@ -16,6 +16,7 @@
 .lx-tree { list-style: none; padding-left: 18px; margin: 0; border-left: 1px dotted #c9d3d9; }
 .lx-tree.lx-root { padding-left: 0; border-left: 0; }
 .lx-node { padding: 2px 0; }
+.lx-node .lx-muted { margin-left: 4px; }
 .lx-tag { display: inline-block; font-size: 11px; padding: 0 5px; border-radius: 8px; background: #e3e8eb; color: #3d4b55; margin-left: 4px; }
 .lx-tag.lx-top { background: #dbeafe; color: #1e40af; }
 .lx-tag.lx-ca { background: #fde2e2; color: #a12020; }
