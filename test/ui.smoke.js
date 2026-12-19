@@ -1,0 +1,45 @@
+// Mounts the real widget in jsdom (standalone mode, demo data) and drives it.
+'use strict';
+const fs = require('fs'); const path = require('path');
+const { JSDOM } = require('jsdom');
+const root = path.join(__dirname, '..');
+const dom = new JSDOM('<!doctype html><html><head></head><body><div id="blast-radius"></div></body></html>', { runScripts: 'outside-only', pretendToBeVisual: true, url: 'https://example.test/widget.html' });
+const w = dom.window;
+const errors = [];
+w.console.error = (...a) => errors.push(a.map(String).join(' '));
+w.console.warn = (...a) => errors.push('WARN ' + a.map(String).join(' '));
+['vendor/vue.global.prod.js','src/br-core.js','src/br-engine.js','src/br-demo-data.js','src/br-adapter-demo.js','src/br-adapter-3dspace.js','src/br-platform.js','src/br-ui.js','src/br-main.js']
+  .forEach(f => w.eval(fs.readFileSync(path.join(root, f), 'utf8') + '\n//# sourceURL=' + f));
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+(async () => {
+  const inst = w.BlastRadius.boot(null, { win: w });
+  const api = inst.api, s = api.store;
+  for (let i = 0; i < 50 && s.phase !== 'ready'; i++) await sleep(50);
+  const q = sel => w.document.querySelectorAll(sel).length;
+  console.log('phase', s.phase, 'mode', s.mode, 'banner', !!s.banner, 'scenario cards', q('.br-scen-card'));
+  await api.analyze('BRK-042');
+  await sleep(50);
+  console.log('nodes', q('.br-node'), 'edges', q('.br-edge'), 'hot', q('.br-edge.hot'), 'conf badges', q('.br-conf'), 'summary cards', q('.br-card'));
+  console.log('risk', api.summary.value.risk, api.summary.value.riskLabel, 'changes', api.summary.value.changes);
+  api.select('MNT-100'); await sleep(20);
+  console.log('inspector name', w.document.querySelector('.br-insp-name').textContent, '| action', w.document.querySelector('.br-act-k').textContent.trim());
+  api.toggleFirewall('MNT-100'); await sleep(20);
+  console.log('after stop point: review nodes', q('.br-node.a-review'), 'fw nodes', q('.br-node.fw'));
+  s.opts.interchangeable = true; await sleep(20);
+  console.log('interchangeable: hot edges', q('.br-edge.hot'), 'review', q('.br-node.a-review'));
+  s.opts.interchangeable = false; await sleep(20);
+  api.openCA(); await sleep(20);
+  console.log('dialog rows', q('.br-pc-row'), 'title', s.ca.title);
+  await api.createCA(); await sleep(20);
+  console.log('created', s.ca.created && s.ca.created.name, 'steps', s.ca.steps.length);
+  api.closeCA(); await api.reanalyze(); await sleep(30);
+  console.log('mine collisions', Object.values(s.graph.conflicts).flat().filter(c => c.mine).length);
+  s.query = 'cell'; await sleep(400);
+  console.log('search results', s.searchResults.map(x => x.id).join(','));
+  s.traceOpen = true; await sleep(20);
+  console.log('trace rows', q('.br-trace-row'));
+  api.home(); await sleep(20);
+  console.log('home: scenario cards', q('.br-scen-card'));
+  console.log('ERRORS:', errors.length ? errors.join('\n') : 'none');
+  process.exit(0);
+})().catch(e => { console.error('FAILED', e); console.log(errors.join('\n')); process.exit(1); });

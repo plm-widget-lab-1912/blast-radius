@@ -1,0 +1,138 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd">
+<html xmlns="http://www.w3.org/1999/xhtml" xmlns:widget="http://www.netvibes.com/ns/">
+    <head>
+        <!--
+            Blast Radius: change impact analysis widget for the 3DEXPERIENCE platform.
+
+            Run it:
+              - 3DDashboard > Run Your App > paste the https URL of this file
+              - or open this file directly in a browser (standalone demo mode)
+
+            The dashboard fetches THIS file on its server and renders it inside a
+            widget frame. Keep it small and well-formed XHTML. The real code is
+            loaded at runtime from the files next to it (vendor/, src/).
+        -->
+        <title>Blast Radius</title>
+        <meta http-equiv="Content-Type" content="text/html; charset=utf-8" />
+        <meta name="author" content="Blast Radius POC" />
+        <meta name="description" content="Change impact analysis: where-used blast radius, collisions with open Change Actions, one-click Change Action." />
+        <meta name="apiVersion" content="1.3" />
+        <meta name="debugMode" content="false" />
+        <meta name="strictMode" content="false" />
+
+        <widget:preferences>
+            <widget:preference name="dataSource" type="list" label="Data source" defaultValue="auto">
+                <widget:option value="auto" label="Automatic (3DSpace if available)" />
+                <widget:option value="live" label="3DSpace only" />
+                <widget:option value="demo" label="Demo data" />
+            </widget:preference>
+            <widget:preference name="maxDepth" type="range" label="Where-used depth" defaultValue="6" min="1" max="10" step="1" />
+            <widget:preference name="revisionPolicy" type="list" label="Non-interchangeable change" defaultValue="revise">
+                <widget:option value="revise" label="Revise (keep part number)" />
+                <widget:option value="newpn" label="New part number" />
+            </widget:preference>
+            <widget:preference name="caScanLimit" type="text" label="Recent Change Actions scanned for collisions" defaultValue="50" />
+            <widget:preference name="securityContext" type="hidden" defaultValue="" />
+            <widget:preference name="lastRoot" type="hidden" defaultValue="" />
+            <widget:preference name="demoState" type="hidden" defaultValue="[]" />
+        </widget:preferences>
+
+        <style type="text/css">
+            .br-boot { font: 13px Arial, sans-serif; color: #6b7880; padding: 24px; text-align: center; }
+            .br-boot-error { color: #a12020; }
+        </style>
+
+        <script type="text/javascript">
+        //<![CDATA[
+        /* global widget */
+        /* Bootstrap. Deliberately plain ES5: the 3DDashboard server re-minifies
+           inline widget scripts. It loads the stylesheet, Vue and the app files
+           in order, then starts the app on the widget's onLoad event. */
+        (function () {
+            'use strict';
+            var VERSION = '1.0.0';
+            var FILES = [
+                'vendor/vue.global.prod.js',
+                'src/br-core.js',
+                'src/br-engine.js',
+                'src/br-demo-data.js',
+                'src/br-adapter-demo.js',
+                'src/br-adapter-3dspace.js',
+                'src/br-platform.js',
+                'src/br-ui.js',
+                'src/br-main.js'
+            ];
+            var CSS = 'src/br-styles.css';
+
+            var w = (typeof widget !== 'undefined' && widget && typeof widget.addEvent === 'function') ? widget : null;
+            var pageUrl = (w && w.uwaUrl) ? w.uwaUrl : window.location.href;
+            var base = pageUrl.replace(/[?#].*$/, '').replace(/[^\/]*$/, '');
+            var state = 'idle', queue = [];
+
+            function host() {
+                return (w && w.body) || document.getElementById('blast-radius') || document.body;
+            }
+
+            function fail(msg) {
+                var h = host();
+                if (h) h.innerHTML = '<div class="br-boot br-boot-error">Blast Radius could not start: ' + msg + '</div>';
+            }
+
+            function addCss() {
+                var link = document.createElement('link');
+                link.rel = 'stylesheet';
+                link.type = 'text/css';
+                link.href = base + CSS + '?v=' + VERSION;
+                document.getElementsByTagName('head')[0].appendChild(link);
+            }
+
+            function loadScript(i, done) {
+                if (i >= FILES.length) return done();
+                var s = document.createElement('script');
+                s.type = 'text/javascript';
+                s.charset = 'utf-8';
+                s.src = base + FILES[i] + '?v=' + VERSION;
+                s.onload = function () { loadScript(i + 1, done); };
+                s.onerror = function () { fail('cannot load ' + base + FILES[i]); };
+                document.getElementsByTagName('head')[0].appendChild(s);
+            }
+
+            function whenLoaded(fn) {
+                if (state === 'done') return fn();
+                queue.push(fn);
+                if (state === 'loading') return;
+                state = 'loading';
+                addCss();
+                loadScript(0, function () {
+                    state = 'done';
+                    while (queue.length) queue.shift()();
+                });
+            }
+
+            function start(resume) {
+                whenLoaded(function () {
+                    try {
+                        window.BlastRadius.boot(w, { resume: resume });
+                    } catch (e) {
+                        fail(e && e.message ? e.message : String(e));
+                    }
+                });
+            }
+
+            if (w) {
+                w.addEvent('onLoad', function () { start(false); });
+                w.addEvent('onRefresh', function () { start(true); });
+            } else if (document.readyState === 'loading') {
+                document.addEventListener('DOMContentLoaded', function () { start(false); });
+            } else {
+                start(false);
+            }
+        })();
+        //]]>
+        </script>
+    </head>
+    <body>
+        <div id="blast-radius"><div class="br-boot">Loading Blast Radius...</div></div>
+    </body>
+</html>

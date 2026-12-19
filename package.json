@@ -1,0 +1,23 @@
+{
+  "name": "blast-radius-widget",
+  "version": "1.0.0",
+  "description": "Change impact analysis widget for 3DEXPERIENCE (where-used blast radius, CA collisions, one-click Change Action)",
+  "directories": {
+    "test": "test"
+  },
+  "scripts": {
+    "test": "node --test test/engine.test.js && node test/ui.smoke.js",
+    "build": "node tools/build.mjs"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "esbuild": "^0.24.2",
+    "vue": "3.5"
+  },
+  "devDependencies": {
+    "jsdom": "^25.0.1"
+  },
+  "private": true
+}
