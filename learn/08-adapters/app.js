@@ -141,6 +141,7 @@
         <div v-if="store.error" class="lx-err">{{ store.error }}</div>
         <template v-if="store.result">
           <summary-bar :result="store.result" />
+          <div v-if="store.result.warning" class="lx-err">{{ store.result.warning }}</div>
           <h4>Where-used</h4>
           <ul class="lx-tree lx-root">
             <tree-node :g="store.result.graph" :hits="store.result.hits" :id="store.result.graph.root" :qty="0" />

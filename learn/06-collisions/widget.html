@@ -109,8 +109,15 @@
                 return ((body && body.changeAction) || DX.members(body)).map(function (r) { return r.identifier || r.id; });
             }
 
+            // The search goes through the platform's search index, which can time out.
+            // One slow call must not sink the analysis: carry on with what came back, and say so.
+            var warning = '';
             function openChangeActions(newest) {
-                var all = DX.call('GET', CA + '/search?$top=1000').then(idsOf);
+                warning = '';
+                var all = DX.call('GET', CA + '/search?$top=1000').then(idsOf, function (e) {
+                    warning = 'The full Change Action list did not answer (' + e.message + '), so only your own Change Actions were checked.';
+                    return [];
+                });
                 var mine = DX.login ? DX.call('GET', CA + '/search?$top=200&$searchStr=' + encodeURIComponent(DX.login)).then(idsOf, function () { return []; }) : Promise.resolve([]);
                 return Promise.all([all, mine]).then(function (r) {
                     var ids = r[0].slice(-newest);                       // (2) newest N = the end of the list
@@ -190,6 +197,7 @@
                             '<div><b>' + graph.top.length + '</b>top-level products</div>' +
                             '<div><b>' + hitIds.length + '</b>items already in open Change Actions</div>' +
                             '<div><b>' + cas.length + '</b>open Change Actions checked</div></div>' +
+                            (warning ? '<div class="lx-err">' + DX.esc(warning) + '</div>' : '') +
                             (list ? '<h4>Collisions</h4><ul>' + list + '</ul>' : '') +
                             '<h4>Where-used</h4><ul class="lx-tree lx-root">' + treeHtml(graph, hits, id, 0) + '</ul>';
                     }).then(null, function (e) { $('#l6-out').innerHTML = '<div class="lx-err">' + DX.esc(e.message) + '</div>'; });

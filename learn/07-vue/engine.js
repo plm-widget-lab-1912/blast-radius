@@ -59,10 +59,17 @@
   }
 
   // Lesson 6: open Change Actions among the newest N plus the user's own.
+  // The list goes through the platform's search index, which can time out. Carry on
+  // with what came back and say so: one slow call must not sink the analysis.
+  let warning = '';
   async function openChangeActions(newest) {
+    warning = '';
     const idsOf = (b) => ((b && b.changeAction) || DX.members(b)).map((r) => r.identifier || r.id);
     const [all, mine] = await Promise.all([
-      DX.call('GET', CA + '/search?$top=1000').then(idsOf),
+      DX.call('GET', CA + '/search?$top=1000').then(idsOf, (e) => {
+        warning = `The full Change Action list did not answer (${e.message}), so only your own Change Actions were checked.`;
+        return [];
+      }),
       DX.login ? DX.call('GET', CA + '/search?$top=200&$searchStr=' + encodeURIComponent(DX.login)).then(idsOf, () => []) : []
     ]);
     const ids = [...new Set(all.slice(-newest).concat(mine))];
@@ -88,7 +95,7 @@
     const g = await walk(rootId, opts.maxDepth || 6, opts.onStep);
     opts.onStep && opts.onStep('Checking open Change Actions');
     const cas = await openChangeActions(opts.caScan || 50);
-    return { graph: g, hits: collisions(g, cas), casChecked: cas.length };
+    return { graph: g, hits: collisions(g, cas), casChecked: cas.length, warning };
   }
 
   window.Engine = { parentsOf, walk, openChangeActions, collisions, analyze };

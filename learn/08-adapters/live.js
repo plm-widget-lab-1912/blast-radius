@@ -29,10 +29,16 @@
     return [...byParent.values()];
   }
 
+  // The list goes through the platform's search index, which can time out:
+  // carry on with what came back and leave a warning for the screen.
   async function openChangeActions(newest) {
+    window.LiveSource.warning = '';
     const idsOf = (b) => ((b && b.changeAction) || DX.members(b)).map((r) => r.identifier || r.id);
     const [all, mine] = await Promise.all([
-      DX.call('GET', CA + '/search?$top=1000').then(idsOf),
+      DX.call('GET', CA + '/search?$top=1000').then(idsOf, (e) => {
+        window.LiveSource.warning = `The full Change Action list did not answer (${e.message}), so only your own Change Actions were checked.`;
+        return [];
+      }),
       DX.login ? DX.call('GET', CA + '/search?$top=200&$searchStr=' + encodeURIComponent(DX.login)).then(idsOf, () => []) : []
     ]);
     const ids = [...new Set(all.slice(-newest).concat(mine))];
@@ -50,6 +56,7 @@
   window.LiveSource = {
     kind: 'live',
     label: '3DSpace',
+    warning: '',
     available: () => DX.hasPlatform(),
     init: async () => ({ contexts: await DX.contexts(), context: DX.context }),
     useContext: (value) => DX.useContext(value),

@@ -133,6 +133,7 @@
         <div v-if="store.busy" class="lx-muted">{{ store.busy }}...</div>
         <div v-if="store.error" class="lx-err">{{ store.error }}</div>
         <template v-if="store.result">
+          <div v-if="store.result.warning" class="lx-err">{{ store.result.warning }}</div>
           <h4>Tick the items to change</h4>
           <ul class="lx-tree lx-root">
             <tree-node :g="store.result.graph" :hits="store.result.hits" :id="store.result.graph.root" :qty="0" :picked="store.picked" />

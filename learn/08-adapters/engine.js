@@ -8,6 +8,7 @@
  *   source.openChangeActions(n)   -> [{ id, name, title, state, owner, items: [itemId] }]
  *   source.search(text)           -> [item]        (used by the screen)
  *   source.init()                 -> { contexts }  (used by the screen)
+ *   source.warning                -> text, when an answer came back incomplete
  *
  * live.js answers them from 3DSpace, demo.js from a small made-up product.
  * The engine can't tell which one it has. That interface is called an
@@ -62,7 +63,7 @@
     const g = await walk(source, rootId, opts.maxDepth || 6, opts.onStep);
     opts.onStep && opts.onStep('Checking open Change Actions');
     const cas = await source.openChangeActions(opts.caScan || 50);
-    return { graph: g, hits: collisions(g, cas), casChecked: cas.length };
+    return { graph: g, hits: collisions(g, cas), casChecked: cas.length, warning: source.warning || '' };
   }
 
   window.Engine = { walk, collisions, analyze };
