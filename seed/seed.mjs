@@ -232,6 +232,7 @@ export async function main(argv = process.argv.slice(2), log = consoleLog, hooks
     maxInstancesPerLink: Number(values['max-instances'] ?? opt.maxInstancesPerLink ?? 0) || 0,
     waitForIndexMinutes: values['no-wait'] ? 0 : (opt.waitForIndexMinutes ?? 10),
     pollSeconds: opt.pollSeconds ?? 15,
+    lifecycleRetrySeconds: opt.lifecycleRetrySeconds ?? 10,
     resetDemoCas: !!values['reset-demo-cas']
   };
 

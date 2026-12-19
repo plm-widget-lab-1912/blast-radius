@@ -351,9 +351,23 @@ test('spec-shaped lifecycle answers ("results") work too, and a 200 with an erro
     assert.deepEqual(report.fallbacks, []);
     mock.opts.refuseReleaseWith200 = true;
     mock.opts.lifecycleShape = 'data';
-    const { report: r2 } = await run(mock, ['--mode', 'fresh', '--tag', 'R2', '--no-docs', '--max-instances', '1']);
+    const { report: r2 } = await run(mock, ['--mode', 'fresh', '--tag', 'R2', '--no-docs', '--max-instances', '1'], { options: { waitForIndexMinutes: 1, pollSeconds: 0.2, lifecycleRetrySeconds: 0.2 } });
     assert.match(r2.fallbacks.join('\n'), /BRK-042 stays IN_WORK instead of RELEASED: IN_WORK -> RELEASED refused \(Release requires a Change Action/);
-    assert.equal(r2.items.find((i) => i.code === 'MNT-300').state, 'FROZEN');   // other transitions still go through
+    // The knock-on effect is reported too: MNT-300 can't freeze over unreleased children.
+    assert.match(r2.fallbacks.join('\n'), /MNT-300 stays IN_WORK instead of FROZEN/);
+    assert.equal(r2.changeActions.find((c) => c.key === 'CA-00431').state, 'In Work');   // the rest still goes through
+  } finally { await mock.close(); }
+});
+
+test('a children-maturity refusal right after the children were released is retried', async () => {
+  const mock = await startMock({ users: USERS, options: { childCheckLagMs: 1200 } });
+  try {
+    const { report } = await run(mock, ['--mode', 'fresh', '--tag', 'F1', '--no-docs', '--max-instances', '1'], { options: { waitForIndexMinutes: 1, pollSeconds: 0.2, lifecycleRetrySeconds: 1.5 } });
+    assert.deepEqual(report.fallbacks, []);
+    assert.equal(report.items.find((i) => i.code === 'MNT-300').state, 'FROZEN');
+    // Without the retry it is the fallback seen on the cloud tenant.
+    const { report: r2 } = await run(mock, ['--mode', 'fresh', '--tag', 'F2', '--no-docs', '--max-instances', '1'], { options: { waitForIndexMinutes: 1, pollSeconds: 0.2, lifecycleRetrySeconds: 0 } });
+    assert.match(r2.fallbacks.join('\n'), /MNT-300 stays IN_WORK instead of FROZEN: .*direct children must be/);
   } finally { await mock.close(); }
 });
 

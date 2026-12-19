@@ -27,6 +27,8 @@ export function startMock({ users, tenant = 'R1000000000001', options = {} } = {
     changeControlLists: false, // list "Controlling Changes" (the cloud tenant didn't)
     preexistingCAs: 0,         // other Change Actions already on the platform (older than ours)
     refuseReleaseWith200: false, // changeState to RELEASED answers 200 with a non-zero status code
+    freezeNeedsChildren: true, // FROZEN needs every direct child Released or Frozen
+    childCheckLagMs: 0,        // that check sees children's state changes this late (cloud: seconds)
     ...options
   };
   const db = { items: new Map(), inst: new Map(), cas: new Map(), docs: new Map(), cc: new Set(), usedPn: new Set(), writes: 0, calls: [] };
@@ -273,8 +275,16 @@ export function startMock({ users, tenant = 'R1000000000001', options = {} } = {
           const bad = kids.find((k) => !['RELEASED'].includes(k.state) && !body.data.some((d) => d.id === k.id && d.nextState === 'RELEASED'));
           if (bad) return err(res, 400, `Cannot release ${o.title}: child ${bad.title} is ${bad.state}`);
         }
+        if (!isCA && nextState === 'FROZEN' && opts.freezeNeedsChildren) {
+          // Cloud checks children against a copy that lags behind recent state changes.
+          const seen = (k) => (Date.now() - (k.stateAt || 0) < opts.childCheckLagMs ? k.prevState : k.state);
+          const kids = [...db.inst.values()].filter((x) => x.parent === id).map((x) => db.items.get(x.child));
+          if (kids.some((k) => !['RELEASED', 'FROZEN'].includes(seen(k)))) {
+            return err(res, 500, `You cannot change the maturity of "${o.title} A".\nReason: All its direct children must be in one of these maturity states: Released, Frozen.`);
+          }
+        }
       }
-      const results = body.data.map(({ id, nextState }) => { const o = findObj(id); o.state = nextState; o.cestamp = stamp(); o.modified = Date.now(); return { id, maturityState: nextState }; });
+      const results = body.data.map(({ id, nextState }) => { const o = findObj(id); o.prevState = o.state; o.stateAt = Date.now(); o.state = nextState; o.cestamp = stamp(); o.modified = Date.now(); return { id, maturityState: nextState }; });
       return send(res, 200, opts.lifecycleShape === 'results' ? { results } : { data: results, status: { code: 0 } });
     }
 

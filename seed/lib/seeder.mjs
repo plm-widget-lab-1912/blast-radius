@@ -65,7 +65,7 @@ export class Seeder {
    */
   constructor(o) {
     Object.assign(this, o);
-    this.options = { partNumbers: true, documents: true, changeControl: true, maxInstancesPerLink: 0, waitForIndexMinutes: 10, pollSeconds: 15, ...(o.options || {}) };
+    this.options = { partNumbers: true, documents: true, changeControl: true, maxInstancesPerLink: 0, waitForIndexMinutes: 10, pollSeconds: 15, lifecycleRetrySeconds: 10, ...(o.options || {}) };
     this.owner = this.clients[this.dataOwner];
     if (!this.owner) throw new SeedError(`dataOwner "${this.dataOwner}" is not a configured user`);
     this.fallbacks = [];
@@ -395,7 +395,17 @@ export class Seeder {
               try {
                 await change([m]);
                 m.obj.current = to; stillOpen.push(m.obj);
-              } catch (e2) { failed.push({ obj: m.obj, why: `${m.obj.current} -> ${to} refused (${e2.detail || e2.message})` }); }
+              } catch (e2) {
+                // A rule about the children's maturity can be checked against a copy that lags a few
+                // seconds behind (seen on cloud right after the children were released): wait, try once more.
+                const msg = String(e2.detail || e2.message);
+                if (/child/i.test(msg) && this.options.lifecycleRetrySeconds > 0) {
+                  this.log.info(`${m.obj.code}: ${m.obj.current} -> ${to} refused over its children's maturity; retrying in ${this.options.lifecycleRetrySeconds}s.`);
+                  await sleep(this.options.lifecycleRetrySeconds * 1000);
+                  try { await change([m]); m.obj.current = to; stillOpen.push(m.obj); continue; } catch (e3) { /* fall through */ }
+                }
+                failed.push({ obj: m.obj, why: `${m.obj.current} -> ${to} refused (${msg.replace(/\s+/g, ' ').trim()})` });
+              }
             }
           }
         }
