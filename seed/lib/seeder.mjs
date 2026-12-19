@@ -23,6 +23,15 @@ export const autoTag = (d = new Date()) => {
 const chunk = (a, n) => { const o = []; for (let i = 0; i < a.length; i += n) o.push(a.slice(i, i + n)); return o; };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const rankIn = (order) => (s) => order.findIndex((x) => norm(x) === norm(s));
+// The lifecycle services answer { results: [...] } in the spec and { data: [...],
+// status: { code } } on real cloud tenants; a non-zero code is a refusal.
+const lcRows = (b) => (b && (b.results || b.data)) || [];
+const lcFailure = (b) => {
+  const st = b && b.status;
+  if (st && st.code !== undefined && Number(st.code) !== 0) return st.message || st.description || st.error || `status code ${st.code}`;
+  const bad = lcRows(b).find((x) => x && (x.error || x.errorMessage || x.message));
+  return bad ? String((bad.error && (bad.error.message || bad.error)) || bad.errorMessage || bad.message) : null;
+};
 
 // ---------------------------------------------------------------- state file
 export class StateFile {
@@ -108,6 +117,9 @@ export class Seeder {
       this.log.step('Change control on released items');
       await this.seedChangeControl();
     }
+
+    this.log.step('Can the widget see the collisions?');
+    await this.checkCollisionVisibility(this.options.widgetScanLimit || 50);
 
     if (mode === 'reuse') {
       this.log.step('Other open Change Actions on this set');
@@ -236,10 +248,16 @@ export class Seeder {
       const have = new Map();
       // Count what's already there (reuse runs, or a fresh run resumed after a failure).
       const b = await this.owner.call('GET', `${ENG}/${parent.id}/dseng:EngInstance?$mask=${INST_MASK}&$top=2000`).catch(() => null);
-      members(b).forEach((m) => {
-        const rid = m.referencedObject && m.referencedObject.identifier;
+      const existing = members(b);
+      existing.forEach((m) => {
+        const rid = m.referencedObject && (m.referencedObject.identifier || m.referencedObject.id);
         if (rid) have.set(rid, (have.get(rid) || 0) + 1);
       });
+      if (existing.length && !have.size) {
+        // Can't tell what the instances point to: adding more could duplicate the structure.
+        this.fallback(`${parentCode}: the platform lists ${existing.length} instance(s) but not what they reference, so nothing was added under it.`);
+        continue;
+      }
       const todo = [];
       kids.forEach(({ child, qty }) => {
         const cid = this.items[child].id;
@@ -325,6 +343,8 @@ export class Seeder {
     const rank = rankIn(order);
     const done = [], failed = [], beyond = [];
     let open = objs.filter((o) => o.target);
+    // Already there (state known from creation or bulkfetch): nothing to ask.
+    open = open.filter((o) => (o.current && norm(o.current) === norm(o.target) ? (done.push(o), false) : true));
     for (let round = 0; open.length && round < order.length + 1; round++) {
       const next = new Map();   // id -> { obj, current, nextStates }
       for (const batch of chunk(open, 50)) {
@@ -335,7 +355,9 @@ export class Seeder {
           batch.forEach((o) => failed.push({ obj: o, why: `the platform won't report its lifecycle (${e.detail || e.message})` }));
           continue;
         }
-        (b.results || []).forEach((r) => {
+        const why = lcFailure(b);
+        if (why) { batch.forEach((o) => failed.push({ obj: o, why: `the platform won't report its lifecycle (${why})` })); continue; }
+        lcRows(b).forEach((r) => {
           const o = batch.find((x) => x.id === r.id);
           if (o) next.set(o.id, { obj: o, current: r.maturityState || r.state, nextStates: r.nextStates || [] });
         });
@@ -360,13 +382,18 @@ export class Seeder {
       const stillOpen = [];
       for (const [to, list] of groups) {
         for (const batch of chunk(list, 50)) {
+          const change = async (list) => {
+            const res = await this.w(client, 'POST', `${MAT}/changeState`, { data: list.map((m) => ({ id: m.obj.id, nextState: to })) });
+            const why = lcFailure(res);
+            if (why) throw new SeedError(why, { detail: why });
+          };
           try {
-            await this.w(client, 'POST', `${MAT}/changeState`, { data: batch.map((m) => ({ id: m.obj.id, nextState: to })) });
+            await change(batch);
             batch.forEach((m) => { m.obj.current = to; stillOpen.push(m.obj); });
           } catch (e) {
             for (const m of batch) {
               try {
-                await this.w(client, 'POST', `${MAT}/changeState`, { data: [{ id: m.obj.id, nextState: to }] });
+                await change([m]);
                 m.obj.current = to; stillOpen.push(m.obj);
               } catch (e2) { failed.push({ obj: m.obj, why: `${m.obj.current} -> ${to} refused (${e2.detail || e2.message})` }); }
             }
@@ -526,6 +553,10 @@ export class Seeder {
       if (b) { ca.state = b.state || ca.state; ca.cestamp = b.cestamp || ca.cestamp; }
     };
     if (norm(ca.state) === norm(target)) return;
+    if (norm(target) === 'COMPLETE' && /^CANCEL/.test(norm(ca.state))) {
+      this.log.info(`${label} is Cancelled; the widget ignores it just like a Complete one.`);
+      return;
+    }
     // The way up to "In Approval" is the generic lifecycle service.
     const upTo = rankIn(CA_ORDER)(target) >= rankIn(CA_ORDER)('In Approval') ? 'In Approval' : target;
     if (rankIn(CA_ORDER)(ca.state) < rankIn(CA_ORDER)(upTo)) {
@@ -579,6 +610,41 @@ export class Seeder {
     this.log.ok(`Change control on ${on + already}/${released.length} released item(s)${already ? ` (${already} already on)` : ''}.`);
   }
 
+  // ------------------------------------------------------------ CA scan
+  // The same view of Change Actions the widget has: the newest N from the CA
+  // list (which comes back oldest first) plus CAs found by their owner's login.
+  async listCAIds() {
+    const ids = [];
+    for (let skip = 0; skip < 10000; skip += 1000) {
+      const b = await this.owner.call('GET', `${CA}/search?$top=1000${skip ? `&$skip=${skip}` : ''}`).catch(() => null);
+      const refs = ((b && b.changeAction) || members(b)).map((r) => r.identifier || r.id).filter(Boolean);
+      ids.push(...refs);
+      if (refs.length < 1000) break;
+    }
+    return ids;
+  }
+
+  async casByLogin(login) {
+    const b = await this.owner.call('GET', `${CA}/search?$top=200&$searchStr=${encodeURIComponent(login)}`).catch(() => null);
+    return ((b && b.changeAction) || members(b)).map((r) => r.identifier || r.id).filter(Boolean);
+  }
+
+  // Will the widget (default "CAs to scan" = 50, run by the data owner) see the open seeded CAs?
+  async checkCollisionVisibility(scanLimit = 50) {
+    const open = Object.entries(this.cas).filter(([, c]) => !CLOSED_CA.test(norm(c.state)));
+    if (!open.length) return;
+    const all = await this.listCAIds();
+    const newest = new Set(all.slice(-scanLimit));
+    const own = new Set(await this.casByLogin(this.owner.login));
+    const hidden = open.filter(([, c]) => !newest.has(c.id) && !own.has(c.id));
+    if (!hidden.length) {
+      this.log.ok(`The widget will find all ${open.length} open Change Action(s) (${all.length} CAs on this platform).`);
+      return;
+    }
+    this.fallback(`${hidden.map(([k]) => k).join(', ')} ${hidden.length > 1 ? 'are' : 'is'} not among the newest ${scanLimit} of ${all.length} Change Actions and not owned by ${this.owner.login}, ` +
+      `so the widget won't show ${hidden.length > 1 ? 'their' : 'its'} collisions. Raise the widget preference "CAs to scan", or run with --mode fresh to make new ones.`);
+  }
+
   // ------------------------------------------------------------ stray CAs
   // Change Actions created during earlier demos (e.g. with the widget's
   // "Create Change Action" button) pile up on the same items in reuse mode.
@@ -594,6 +660,17 @@ export class Seeder {
           stray.get(c.identifier).add(it.code);
         }
       }));
+    }
+    // Change control rarely lists them; also look through the CAs the widget scans.
+    const setIds = new Map(this.dataset.items.map((i) => [this.items[i.code].id, i.code]));
+    const logins = [...new Set(Object.values(this.clients).map((c) => c.login))];
+    const candidates = new Set((await this.listCAIds()).slice(-100));
+    for (const l of logins) (await this.casByLogin(l)).forEach((id) => candidates.add(id));
+    for (const id of candidates) {
+      if (seeded.has(id) || stray.has(id)) continue;
+      const ca = await this.owner.call('GET', `${CA}/${id}?$fields=proposedChanges`).then((b) => members(b)[0], () => null);
+      const codes = ((ca && ca.proposedChanges) || []).map((p) => setIds.get(p.where && p.where.identifier)).filter(Boolean);
+      if (codes.length) stray.set(id, new Set(codes));
     }
     const open = [];
     for (const [id, codes] of stray) {

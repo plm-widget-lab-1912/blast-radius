@@ -23,6 +23,10 @@ export function startMock({ users, tenant = 'R1000000000001', options = {} } = {
     apiAnswers401: false,      // API calls get 401 instead of a redirect to 3DPassport
     loginFailHtml: false,      // a refused login returns the HTML login page (cloud behaviour)
     requireTenantParam: false, // cloud 3DSpace: requests without a session need ?tenant=<id>
+    lifecycleShape: 'data',    // 'data' + status code (seen on cloud) or 'results' (OpenAPI spec)
+    changeControlLists: false, // list "Controlling Changes" (the cloud tenant didn't)
+    preexistingCAs: 0,         // other Change Actions already on the platform (older than ours)
+    refuseReleaseWith200: false, // changeState to RELEASED answers 200 with a non-zero status code
     ...options
   };
   const db = { items: new Map(), inst: new Map(), cas: new Map(), docs: new Map(), cc: new Set(), usedPn: new Set(), writes: 0, calls: [] };
@@ -225,7 +229,7 @@ export function startMock({ users, tenant = 'R1000000000001', options = {} } = {
       if (rest === '/dslc:changeControl' && m === 'GET') {
         const ctl = [...db.cas.values()].filter((c) => c.proposed.some((pc) => pc.where.identifier === id));
         return send(res, 200, { totalItems: 1, member: [{ 'Change Control Status': db.cc.has(id) ? 'ANY' : 'NONE',
-          'Controlling Changes': ctl.map((c) => ({ source: base + '/space', type: 'Change Action', identifier: c.id, relativePath: `/resources/v1/modeler/dslc/changeaction/${c.id}` })) }] });
+          'Controlling Changes': (opts.changeControlLists ? ctl : []).map((c) => ({ source: base + '/space', type: 'Change Action', identifier: c.id, relativePath: `/resources/v1/modeler/dslc/changeaction/${c.id}` })) }] });
       }
       if (rest === '/dslc:changeControl' && m === 'POST') {
         if (it.state !== 'RELEASED') return err(res, 400, 'Change control can only be activated on released objects');
@@ -248,9 +252,12 @@ export function startMock({ users, tenant = 'R1000000000001', options = {} } = {
           results.push({ id, nextStates: ITEM_NEXT[o.state] || [], maturityState: o.state, policy: db.docs.has(id) ? 'Document Release' : 'VPLM_SMB_Definition' });
         }
       }
-      return send(res, 200, { results });
+      return send(res, 200, opts.lifecycleShape === 'results' ? { results } : { data: results, status: { code: 0 } });
     }
     if (p === '/resources/v1/modeler/dslc/maturity/changeState') {
+      if (opts.refuseReleaseWith200 && (body.data || []).some((d) => d.nextState === 'RELEASED')) {
+        return send(res, 200, { data: [], status: { code: 1, message: 'Release requires a Change Action (change control policy)' } });
+      }
       // all or nothing, like a transaction
       for (const { id, nextState } of body.data || []) {
         const o = findObj(id);
@@ -268,20 +275,25 @@ export function startMock({ users, tenant = 'R1000000000001', options = {} } = {
         }
       }
       const results = body.data.map(({ id, nextState }) => { const o = findObj(id); o.state = nextState; o.cestamp = stamp(); o.modified = Date.now(); return { id, maturityState: nextState }; });
-      return send(res, 200, { results });
+      return send(res, 200, opts.lifecycleShape === 'results' ? { results } : { data: results, status: { code: 0 } });
     }
 
     // ---- change actions
     const CA = '/resources/v1/modeler/dslc/changeaction';
     if (p === CA && m === 'POST') {
       if (!body.title || !body.description) return err(res, 400, 'title and description are required');
-      const c = { id: uid(), name: `CA-${tenant.slice(-4)}-${String(++seq).padStart(8, '0')}`, title: body.title, description: body.description,
+      const c = { id: uid(), name: `CA-${tenant.slice(-4)}-${String(++seq).padStart(8, '0')}`, title: body.title, description: body.description, seq,
         severity: body.severity || 'Medium', state: 'Prepare', owner: login, proposed: [], members: { assignees: [], reviewers: [] }, cestamp: stamp(), created: Date.now() };
       db.cas.set(c.id, c);
       return send(res, 200, caOut(c));
     }
     if (p === `${CA}/search`) {
-      const list = [...db.cas.values()].sort((a, b) => b.created - a.created).slice(0, Number(q.get('$top') || 50));
+      // Oldest first, like the cloud tenant; $searchStr matches owner, title, description.
+      const t = String(q.get('$searchStr') || '').toLowerCase();
+      const skip = Number(q.get('$skip') || 0);
+      const list = [...db.cas.values()].sort((a, b) => a.seq - b.seq)
+        .filter((c) => !t || `${c.owner} ${c.title} ${c.description}`.toLowerCase().includes(t))
+        .slice(skip, skip + Number(q.get('$top') || 50));
       return send(res, 200, { changeAction: list.map((c) => ({ source: base + '/space', type: 'Change Action', identifier: c.id, relativePath: `${CA}/${c.id}` })) });
     }
     mm = /^\/resources\/v1\/modeler\/dslc\/changeaction\/([0-9A-F]+)(\/\w+)?$/.exec(p);
@@ -367,6 +379,16 @@ export function startMock({ users, tenant = 'R1000000000001', options = {} } = {
     }
     return err(res, 404, 'no such compass route');
   }
+
+  // Other teams' Change Actions, older than anything the tests create.
+  db.addOtherCAs = (n) => {
+    for (let i = 0; i < n; i++) {
+      const c = { id: uid(), name: `CA-OLD-${String(++seq).padStart(6, '0')}`, title: `Unrelated change ${i}`, description: 'Other team', seq,
+        severity: 'Low', state: i % 3 ? 'In Work' : 'Complete', owner: 'someone.else', proposed: [], members: { assignees: [], reviewers: [] }, cestamp: stamp(), created: Date.now() };
+      db.cas.set(c.id, c);
+    }
+  };
+  db.addOtherCAs(opts.preexistingCAs);
 
   server = http.createServer((req, res) => {
     const url = new URL(req.url, base);

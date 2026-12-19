@@ -11,7 +11,7 @@
  *   POST  /resources/v1/modeler/dseng/dseng:EngItem/bulkfetch          item details (mask Details)
  *   POST  /resources/v1/modeler/dseng/dseng:EngItem/locate             WHERE-USED (parents)
  *   GET   /resources/v1/modeler/dseng/dseng:EngItem/{id}/dslc:changeControl   CAs controlling an item
- *   GET   /resources/v1/modeler/dslc/changeaction/search               recent CAs (collision scan)
+ *   GET   /resources/v1/modeler/dslc/changeaction/search               CA list (newest N) + the user's own CAs
  *   GET   /resources/v1/modeler/dslc/changeaction/{id}                 CA details (+ proposedChanges)
  *   POST  /resources/v1/modeler/dslc/changeaction                      create CA
  *   PATCH /resources/v1/modeler/dslc/changeaction/{id}                 add proposed changes (max 150 per call)
@@ -129,6 +129,7 @@
         });
       });
       self.contexts = ctx;
+      self.login = (p && p.name) || null;
       var saved = self.prefs.get('securityContext');
       var rank = function (r) { return /Leader|Owner|Admin/i.test(r) ? 0 : /Author|Creator|Editor/i.test(r) ? 1 : 2; };
       var best = ctx.slice().sort(function (a, b) { return rank(a.role) - rank(b.role); })[0];
@@ -220,14 +221,29 @@
     });
   };
 
-  // Index of item id -> [CA id] over the most recent CAs (cached 5 minutes).
+  // Index of item id -> [CA id] over the newest CAs plus the user's own
+  // (cached 5 minutes). The CA search returns references oldest first (seen
+  // on a cloud tenant with 431 CAs), so read the reference list, which is
+  // cheap, and keep its tail. The user's own CAs come from a search on their
+  // login, so they are found however old they are.
   SpaceAdapter.prototype._scanRecentCAs = function () {
     var self = this;
     if (!this.caScanLimit) return Promise.resolve({});
     if (this._caIndex && (Date.now() - this._caIndex.at) < 5 * 60 * 1000) return Promise.resolve(this._caIndex.map);
-    return this._req('GET', CA + '/search?$top=' + this.caScanLimit, undefined, { note: 'recent CAs' }).then(function (b) {
-      var refs = (b && b.changeAction) || members(b);
-      var caIds = refs.map(function (r) { return r.identifier || r.id; }).filter(Boolean);
+    var idOf = function (r) { return r && (r.identifier || r.id); };
+    function page(skip, acc) {
+      return self._req('GET', CA + '/search?$top=1000' + (skip ? '&$skip=' + skip : ''), undefined, { note: 'CA list' }).then(function (b) {
+        var refs = (b && b.changeAction) || members(b);
+        acc = acc.concat(refs.map(idOf).filter(Boolean));
+        return refs.length >= 1000 && skip < 9000 ? page(skip + 1000, acc) : acc;
+      });
+    }
+    var mine = !this.login ? Promise.resolve([]) :
+      this._req('GET', CA + '/search?$top=200&$searchStr=' + encodeURIComponent(this.login), undefined, { note: 'my CAs' }).then(function (b) {
+        return ((b && b.changeAction) || members(b)).map(idOf).filter(Boolean);
+      }, function () { return []; });
+    return Promise.all([page(0, []), mine]).then(function (r) {
+      var caIds = BR.unique(r[0].slice(-self.caScanLimit).concat(r[1]));
       return BR.pool(caIds, self.concurrency, function (caId) {
         return self._req('GET', CA + '/' + caId + '?$fields=proposedChanges', undefined, { note: 'proposed changes' }).then(function (ca) {
           ca = members(ca)[0] || {};

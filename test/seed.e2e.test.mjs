@@ -326,6 +326,37 @@ test('cloud 3DSpace that needs ?tenant= on session setup', async () => {
   } finally { await mock.close(); }
 });
 
+test('cloud tenant behaviour: lifecycle answers under "data", 300 older CAs, change control lists nothing', async () => {
+  const mock = await startMock({ users: USERS, options: { preexistingCAs: 300 } });
+  try {
+    const { report, dir, cfg } = await run(mock, ['--mode', 'fresh', '--tag', 'K1', '--no-docs', '--max-instances', '1']);
+    assert.deepEqual(report.fallbacks, []);
+    report.items.forEach((i) => assert.equal(i.state.replace(/\W/g, ''), i.demoState.replace(/\W/g, ''), i.code));
+    report.changeActions.forEach((c) => assert.equal(c.state, c.demoState, c.key));
+    // The widget, signed in as the presenter, still finds the colleague's CAs (newest) and its own (by login).
+    const a = await widgetAdapter(mock, 'keman', 'pw-keman');
+    const live = byCode(await E.collect(a, report.items.find((i) => i.code === 'BRK-042').id, { maxDepth: 6 }));
+    assert.deepEqual(live.conflicts, (await demoAnalysis('BRK-042')).conflicts);
+    // 60 newer CAs from other teams push the colleague's CAs out of the widget's window: the reuse run says so.
+    mock.db.addOtherCAs(60);
+    const again = await runIn(dir, cfg, ['--tag', 'K1', '--no-docs', '--max-instances', '1']);
+    assert.match(again.fallbacks.join('\n'), /not among the newest 50 of 365 Change Actions/);
+  } finally { await mock.close(); }
+});
+
+test('spec-shaped lifecycle answers ("results") work too, and a 200 with an error status is a refusal', async () => {
+  const mock = await startMock({ users: USERS, options: { lifecycleShape: 'results' } });
+  try {
+    const { report } = await run(mock, ['--mode', 'fresh', '--tag', 'R1', '--no-docs', '--max-instances', '1']);
+    assert.deepEqual(report.fallbacks, []);
+    mock.opts.refuseReleaseWith200 = true;
+    mock.opts.lifecycleShape = 'data';
+    const { report: r2 } = await run(mock, ['--mode', 'fresh', '--tag', 'R2', '--no-docs', '--max-instances', '1']);
+    assert.match(r2.fallbacks.join('\n'), /BRK-042 stays IN_WORK instead of RELEASED: IN_WORK -> RELEASED refused \(Release requires a Change Action/);
+    assert.equal(r2.items.find((i) => i.code === 'MNT-300').state, 'FROZEN');   // other transitions still go through
+  } finally { await mock.close(); }
+});
+
 test('where-used index lag: the seeder waits, or says so when it gives up', async () => {
   const mock = await startMock({ users: USERS, options: { indexLagMs: 700 } });
   try {

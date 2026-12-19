@@ -272,10 +272,12 @@ function printSummary(r, outFile, log) {
     const same = String(i.state).replace(/[^A-Z]/gi, '').toUpperCase() === i.demoState.replace(/_/g, '');
     out(`  ${pad(i.code, 11)}${(same ? (x) => x : yellow)(pad(i.state, 10))}${pad(i.demoState, 10)}${dim(i.id)}`);
   });
-  out(dim(`\n  ${pad('Change Action', 16)}${pad('Name', 24)}${pad('Owner', 18)}State`));
+  const nw = Math.max(6, ...r.changeActions.map((ca) => String(ca.name).length)) + 2;
+  const ow = Math.max(7, ...r.changeActions.map((ca) => String(ca.owner).length)) + 2;
+  out(dim(`\n  ${pad('Change Action', 16)}${pad('Name', nw)}${pad('Owner', ow)}State`));
   r.changeActions.forEach((ca) => {
     const same = String(ca.state).replace(/\s/g, '').toUpperCase() === ca.demoState.replace(/\s/g, '').toUpperCase();
-    out(`  ${pad(ca.key, 16)}${pad(ca.name, 24)}${pad(ca.owner, 18)}${(same ? (x) => x : yellow)(ca.state)}${same ? '' : dim(` (demo: ${ca.demoState})`)}`);
+    out(`  ${pad(ca.key, 16)}${pad(ca.name, nw)}${pad(ca.owner, ow)}${(same ? (x) => x : yellow)(ca.state)}${same ? '' : dim(` (demo: ${ca.demoState})`)}`);
   });
   if (r.fallbacks.length) {
     out(`\n  ${yellow(bold(`${r.fallbacks.length} fallback(s)`))} ${dim('(the demo still works; see above for the effect of each)')}`);

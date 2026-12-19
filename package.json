@@ -1,6 +1,6 @@
 {
   "name": "blast-radius-widget",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "Change impact analysis widget for 3DEXPERIENCE (where-used blast radius, CA collisions, one-click Change Action)",
   "directories": {
     "test": "test"
