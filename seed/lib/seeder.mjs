@@ -4,13 +4,15 @@
 // a report of what differs from the widget's Demo mode.
 import fs from 'node:fs';
 import path from 'node:path';
-import { SeedError, members, norm } from './client.mjs';
+import { SeedError, members, norm, uploadToFcs } from './client.mjs';
+import { stepFile, pdfFile, md5 } from './placeholders.mjs';
 import { MATURITY_ORDER, CA_ORDER } from './dataset.mjs';
 
 const ENG = '/resources/v1/modeler/dseng/dseng:EngItem';
 const CA = '/resources/v1/modeler/dslc/changeaction';
 const MAT = '/resources/v1/modeler/dslc/maturity';
 const DOCS = '/resources/v1/modeler/documents';
+const DO = '/resources/v1/modeler/dsdo';
 const ITEM_MASK = 'dsmveng:EngItemMask.Details';
 const INST_MASK = 'dsmveng:EngInstanceMask.Details';
 const CLOSED_CA = /^(COMPLETE|CANCEL|REJECT)/;
@@ -65,7 +67,7 @@ export class Seeder {
    */
   constructor(o) {
     Object.assign(this, o);
-    this.options = { partNumbers: true, documents: true, changeControl: true, maxInstancesPerLink: 0, waitForIndexMinutes: 10, pollSeconds: 15, lifecycleRetrySeconds: 10, ...(o.options || {}) };
+    this.options = { derivedOutputs: true, partNumbers: true, documents: true, changeControl: true, maxInstancesPerLink: 0, waitForIndexMinutes: 10, pollSeconds: 15, lifecycleRetrySeconds: 10, ...(o.options || {}) };
     this.owner = this.clients[this.dataOwner];
     if (!this.owner) throw new SeedError(`dataOwner "${this.dataOwner}" is not a configured user`);
     this.fallbacks = [];
@@ -88,7 +90,7 @@ export class Seeder {
     }
     this.record = this.state.ensure(tag, {
       created: new Date().toISOString(), mode, platform: this.owner.space, dataOwner: this.owner.login,
-      context: this.owner.context, items: {}, docs: {}, cas: {}
+      context: this.owner.context, items: {}, docs: {}, cas: {}, derived: {}
     });
     this.record.updated = new Date().toISOString();
     this.state.save();
@@ -103,6 +105,12 @@ export class Seeder {
     if (this.options.documents) {
       this.log.step(`Documents (${this.dataset.docs.length})`);
       await this.seedDocuments();
+      this.state.save();
+    }
+
+    if (this.options.derivedOutputs && this.dataset.derived.length) {
+      this.log.step(`Derived outputs (${this.dataset.derived.length}, placeholder files)`);
+      await this.seedDerived();
       this.state.save();
     }
 
@@ -334,6 +342,49 @@ export class Seeder {
     }
     if (unlinked) this.fallback(`${unlinked} document(s) could not be linked to their part and were created unlinked; the widget will not count them.`);
     this.log.ok(`${made} document(s) created${reused ? `, ${reused} reused` : ''}${this.docRel ? ` (linked as ${this.docRel})` : ''}.`);
+  }
+
+  // ------------------------------------------------------------ derived outputs
+  // STEP and PDF files normally come from CAD. Here each is a small placeholder
+  // file registered through the derived-output service: ticket, upload, register.
+  async seedDerived() {
+    const known = (this.record.derived = this.record.derived || {});
+    const byItem = new Map();
+    this.dataset.derived.forEach((d) => { if (!byItem.has(d.code)) byItem.set(d.code, []); byItem.get(d.code).push(d); });
+    let made = 0, reused = 0;
+    for (const [code, list] of byItem) {
+      const id = this.items[code].id;
+      const ref = { source: '3DSpace', type: 'VPMReference', id, relativePath: `resource/v1/dseng/dseng:EngItem/${id}` };
+      const have = new Set();
+      const b = await this.owner.call('POST', `${DO}/dsdo:DerivedOutputs/Locate`, { referencedObject: [ref] }).catch(() => null);
+      members(b).forEach((m) => [].concat(m.derivedOutputs || []).forEach((x) => [].concat(x.derivedoutputfiles || []).forEach((f) => have.add(f.filename))));
+      for (const d of list) {
+        if (have.has(d.filename)) { reused++; continue; }
+        const title = this.dataset.items.find((i) => i.code === code).shortTitle;
+        const bytes = d.format === 'PDF' ? pdfFile(code, title) : stepFile(code, title);
+        try {
+          const t = await this.w(this.owner, 'POST', `${DO}/CheckinTicket`, { fileCount: '1', referencedObject: ref });
+          const data = t && t.data && (Array.isArray(t.data) ? t.data[0] : t.data);
+          const de = (data && data.dataelements) || {};
+          if (!de.ticketURL || !de.ticket) throw new SeedError('the platform returned no check-in ticket');
+          this.writes++;
+          const receipt = await uploadToFcs(de.ticketURL, de.ticket, d.filename, bytes);
+          const r = await this.w(this.owner, 'POST', `${DO}/dsdo:DerivedOutputs`, {
+            referencedObject: ref,
+            derivedoutputfiles: [{ receipt, filename: d.filename, format: d.format, checksum: md5(bytes) }]
+          });
+          const created = members(r)[0];
+          known[d.key] = { id: (created && created.derivedOutputs && created.derivedOutputs.id) || null, parent: code, filename: d.filename };
+          made++;
+        } catch (e) {
+          const missing = this.dataset.derived.length - made - reused;
+          this.fallback(`Derived outputs stopped at ${d.filename} (${String(e.detail || e.message).replace(/\s+/g, ' ').slice(0, 160)}). ` +
+            `The widget counts ${missing} fewer document(s) than Demo mode; the analysis is otherwise the same.`);
+          return;
+        }
+      }
+    }
+    this.log.ok(`${made} derived output(s) added as placeholder files${reused ? `, ${reused} already there` : ''}.`);
   }
 
   // ------------------------------------------------------------ maturity
@@ -753,6 +804,7 @@ export class Seeder {
       dataOwner: this.owner.login, writes: this.writes, indexed: this.indexed !== false,
       items, changeActions: cas,
       documents: Object.entries(this.docs).map(([k, d]) => ({ key: k, id: d.id, parent: d.parent })),
+      derivedOutputs: Object.entries(this.record.derived || {}).map(([k, d]) => ({ key: k, parent: d.parent, filename: d.filename })),
       fallbacks: this.fallbacks,
       scenarios: this.dataset.scenarios.map((s) => ({ code: s.id, id: this.items[s.id].id, title: this.items[s.id].title, headline: s.headline }))
     };

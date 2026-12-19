@@ -29,9 +29,10 @@ export function startMock({ users, tenant = 'R1000000000001', options = {} } = {
     refuseReleaseWith200: false, // changeState to RELEASED answers 200 with a non-zero status code
     freezeNeedsChildren: true, // FROZEN needs every direct child Released or Frozen
     childCheckLagMs: 0,        // that check sees children's state changes this late (cloud: seconds)
+    derivedOutputs: true,      // the derived-output service (dsdo) and its file server
     ...options
   };
-  const db = { items: new Map(), inst: new Map(), cas: new Map(), docs: new Map(), cc: new Set(), usedPn: new Set(), writes: 0, calls: [] };
+  const db = { items: new Map(), inst: new Map(), cas: new Map(), docs: new Map(), dos: new Map(), cc: new Set(), usedPn: new Set(), fcsTickets: new Map(), receipts: new Map(), writes: 0, calls: [] };
   const tickets = new Map(), tgts = new Map(), sessions = new Map(), lts = new Set();
   let seq = 1000;
   let server, base;
@@ -43,7 +44,7 @@ export function startMock({ users, tenant = 'R1000000000001', options = {} } = {
   };
   const err = (res, status, message) => send(res, status, { error: { message } });
   const cookies = (req) => Object.fromEntries((req.headers.cookie || '').split(';').map((s) => s.trim().split('=')).filter((x) => x[0]));
-  const readBody = (req) => new Promise((r) => { let d = ''; req.on('data', (c) => { d += c; }); req.on('end', () => r(d)); });
+  const readBody = (req) => new Promise((r) => { const parts = []; req.on('data', (c) => parts.push(c)); req.on('end', () => r(Buffer.concat(parts).toString('latin1'))); });
   const indexed = (o) => Date.now() - o.created >= opts.indexLagMs;
   const stamp = () => uid().slice(0, 32);
 
@@ -375,7 +376,40 @@ export function startMock({ users, tenant = 'R1000000000001', options = {} } = {
       const d = db.docs.get(mm[1]);
       return d ? send(res, 200, { success: true, data: [docOut(d)] }) : err(res, 404, 'Document not found');
     }
-    if (p === '/resources/v1/modeler/dsdo/dsdo:DerivedOutputs/Locate') return send(res, 200, { member: [] });
+    // ---- derived outputs: check-in ticket, file server upload, register, locate
+    const DSDO = '/resources/v1/modeler/dsdo';
+    if (p.startsWith(DSDO) && !opts.derivedOutputs) return err(res, 404, 'Not Found');
+    const refOf = (r) => db.items.get(r && (r.id || r.identifier));
+    if (p === `${DSDO}/CheckinTicket` && m === 'POST') {
+      if (!refOf(body.referencedObject)) return err(res, 400, 'referencedObject not found');
+      const ticket = 'FCST-' + uid();
+      db.fcsTickets.set(ticket, body.referencedObject.id);
+      return send(res, 200, { success: true, statusCode: 200, data: { id: uid(), dataelements: { ticketURL: `${base}/fcs/servlet/fcs/checkin`, ticket } } });
+    }
+    if (p === `${DSDO}/dsdo:DerivedOutputs` && m === 'POST') {
+      const it = refOf(body.referencedObject);
+      if (!it) return err(res, 400, 'referencedObject not found');
+      const files = [];
+      for (const f of body.derivedoutputfiles || []) {
+        const up = db.receipts.get(f.receipt);
+        if (!up) return err(res, 400, 'Unknown receipt');
+        if (up.checksum !== f.checksum) return err(res, 400, 'Checksum does not match the uploaded file');
+        files.push({ id: f.filename, filename: f.filename, format: f.format, checksum: f.checksum, isSync: true, downloadable: true, isExternal: true });
+      }
+      const existing = [...db.dos.values()].find((x) => x.refId === it.id);
+      const dobj = existing || { id: uid(), refId: it.id, files: [], created: Date.now() };
+      dobj.files.push(...files);
+      db.dos.set(dobj.id, dobj);
+      return send(res, 200, { totalItems: 1, member: [{ derivedOutputs: { id: dobj.id, referencedObject: { source: '3DSpace', type: 'VPMReference', id: it.id }, derivedoutputfiles: dobj.files } }] });
+    }
+    if (p === `${DSDO}/dsdo:DerivedOutputs/Locate`) {
+      const out = [];
+      for (const r of [].concat(body.referencedObject || [])) {
+        [...db.dos.values()].filter((x) => x.refId === (r.id || r.identifier)).forEach((x) => out.push({ derivedOutputs: {
+          id: x.id, referencedObject: [{ source: '3DSpace', type: 'VPMReference', id: x.refId }], derivedoutputfiles: x.files } }));
+      }
+      return send(res, 200, { totalItems: out.length, member: out });
+    }
     return err(res, 404, `No route ${m} ${p}`);
   }
 
@@ -400,9 +434,23 @@ export function startMock({ users, tenant = 'R1000000000001', options = {} } = {
   };
   db.addOtherCAs(opts.preexistingCAs);
 
+  // The file server (FCS): a multipart form with the ticket and the file; answers a receipt.
+  async function fcs(req, res) {
+    const raw = await readBody(req);
+    const t = /name="__fcs__jobTicket"\r\n\r\n([^\r]+)\r\n/.exec(raw);
+    const f = /name="file"; filename="([^"]+)"\r\n(?:Content-Type:[^\r]*\r\n)?\r\n([\s\S]*?)\r\n--/.exec(raw);
+    if (!t || !db.fcsTickets.has(t[1])) return send(res, 401, 'Invalid FCS ticket');
+    if (!f) return send(res, 400, 'No file');
+    db.fcsTickets.delete(t[1]);
+    const receipt = 'RCPT-' + uid();
+    db.receipts.set(receipt, { filename: f[1], checksum: crypto.createHash('md5').update(Buffer.from(f[2], 'latin1')).digest('hex') });
+    return send(res, 200, `\n${receipt}\n`, { 'Content-Type': 'text/plain' });
+  }
+
   server = http.createServer((req, res) => {
     const url = new URL(req.url, base);
     Promise.resolve().then(() => {
+      if (url.pathname.startsWith('/fcs')) return fcs(req, res);
       if (url.pathname.startsWith('/passport')) return passport(req, res, url);
       if (url.pathname.startsWith('/space')) return space(req, res, url);
       if (url.pathname.startsWith('/compass')) return compass(req, res, url);

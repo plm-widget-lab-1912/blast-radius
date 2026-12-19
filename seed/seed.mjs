@@ -37,6 +37,7 @@ Usage: node seed/seed.mjs --config <file> [options]
       --reviewer <user>      User set as reviewer on the Change Actions
       --max-instances <n>    Cap instances per link (the full set has 169)
       --no-docs              Skip documents
+      --no-derived           Skip the placeholder STEP/PDF derived outputs
       --no-change-control    Don't activate change control on released items
       --no-wait              Don't wait for the where-used index
       --reset-demo-cas       reuse mode: cancel other open Change Actions on the set's
@@ -184,7 +185,7 @@ export async function main(argv = process.argv.slice(2), log = consoleLog, hooks
     args: argv, allowPositionals: false, options: {
       config: { type: 'string', short: 'c' }, mode: { type: 'string' }, tag: { type: 'string' },
       'ca-owner': { type: 'string', multiple: true }, 'data-owner': { type: 'string' }, reviewer: { type: 'string' },
-      'max-instances': { type: 'string' }, 'no-docs': { type: 'boolean' }, 'no-change-control': { type: 'boolean' },
+      'max-instances': { type: 'string' }, 'no-docs': { type: 'boolean' }, 'no-derived': { type: 'boolean' }, 'no-change-control': { type: 'boolean' },
       'no-wait': { type: 'boolean' }, 'reset-demo-cas': { type: 'boolean' }, 'dry-run': { type: 'boolean' },
       'state-dir': { type: 'string' }, 'out-dir': { type: 'string' }, debug: { type: 'boolean' }, help: { type: 'boolean', short: 'h' }
     }
@@ -228,6 +229,7 @@ export async function main(argv = process.argv.slice(2), log = consoleLog, hooks
   const options = {
     partNumbers: opt.partNumbers !== false,
     documents: !values['no-docs'] && opt.documents !== false,
+    derivedOutputs: !values['no-derived'] && opt.derivedOutputs !== false,
     changeControl: !values['no-change-control'] && opt.changeControl !== false,
     maxInstancesPerLink: Number(values['max-instances'] ?? opt.maxInstancesPerLink ?? 0) || 0,
     waitForIndexMinutes: values['no-wait'] ? 0 : (opt.waitForIndexMinutes ?? 10),
@@ -241,7 +243,7 @@ export async function main(argv = process.argv.slice(2), log = consoleLog, hooks
     log.step('Plan (dry run, nothing written)');
     log.info(`Set ${tag}: ${existing ? `exists (from ${existing.created}), reuse will verify and complete it` : mode === 'reuse' ? 'not in the local state file; reuse will search the platform, then create what is missing' : 'new'}`);
     const inst = dataset.links.reduce((s, l) => s + (options.maxInstancesPerLink ? Math.min(l.qty, options.maxInstancesPerLink) : l.qty), 0);
-    log.info(`${dataset.items.length} items, ${new Set(dataset.links.map((l) => l.parent)).size} assemblies, ${inst} instances, ${options.documents ? dataset.docs.length : 0} documents, owned by ${cfg.dataOwner} (${owner.login})`);
+    log.info(`${dataset.items.length} items, ${new Set(dataset.links.map((l) => l.parent)).size} assemblies, ${inst} instances, ${options.documents ? dataset.docs.length : 0} documents, ${options.derivedOutputs ? dataset.derived.length : 0} derived outputs, owned by ${cfg.dataOwner} (${owner.login})`);
     dataset.changeActions.forEach((s) => {
       const k = cfg.changeActions[s.key] || cfg.changeActions.default;
       const who = clients[k] ? `${k} (${clients[k].login})` : `${cfg.dataOwner} (fallback: "${k}" not configured)`;

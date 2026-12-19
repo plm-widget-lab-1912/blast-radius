@@ -115,7 +115,8 @@ test('fresh seed on a cooperative platform matches Demo mode, then reuse is a no
     assert.deepEqual(report.fallbacks, []);
     assert.equal(mock.db.items.size, 20);
     assert.equal(mock.db.inst.size, 169);
-    assert.equal(mock.db.docs.size, 12);   // drawings + documents; derived outputs come from CAD
+    assert.equal(mock.db.docs.size, 12);   // drawings and documents
+    assert.equal([...mock.db.dos.values()].reduce((n, d) => n + d.files.length, 0), 3);   // placeholder STEP/PDF derived outputs
     report.items.forEach((i) => assert.equal(i.state.replace(/\W/g, ''), i.demoState.replace(/\W/g, ''), i.code));
     report.changeActions.forEach((c) => assert.equal(c.state, c.demoState, c.key));
     const owners = Object.fromEntries(report.changeActions.map((c) => [c.key, c.owner]));
@@ -135,9 +136,9 @@ test('fresh seed on a cooperative platform matches Demo mode, then reuse is a no
       assert.deepEqual(live.top, demo.top, code + ' top-level');
       assert.deepEqual(live.conflicts, demo.conflicts, code + ' collisions');
       assert.deepEqual(live.act, demo.act, code + ' actions');
-      // Only difference: derived outputs (STEP/PDF from CAD) can't be seeded.
-      const derived = { 'BRK-042': 3, 'CEL-21700': 0, 'SCR-M5-12': 1 }[code];   // STEP/PDF in Demo mode
-      assert.equal(live.s.docs, demo.s.docs - derived, code + ' documents');
+      // Derived outputs are seeded as placeholder files, so the whole summary matches, risk included.
+      assert.equal(live.s.docs, demo.s.docs, code + ' documents');
+      assert.equal(live.s.risk, demo.s.risk, code + ' risk');
     }
     const g = await E.collect(a, report.items.find((i) => i.code === 'BRK-042').id, { maxDepth: 6 });
     const n = g.nodes[report.items.find((i) => i.code === 'BRK-042').id];
@@ -202,12 +203,13 @@ test('reuse finds Change Actions left over from earlier demos and can cancel the
 });
 
 test('strict platform: every refusal has a fallback and the run still finishes', async () => {
-  const mock = await startMock({ users: USERS, options: { caMaturity: false, partNumbers: 'reject', docs: false, caPatchForm: 'object' } });
+  const mock = await startMock({ users: USERS, options: { caMaturity: false, partNumbers: 'reject', docs: false, caPatchForm: 'object', derivedOutputs: false } });
   try {
     const { report } = await run(mock, ['--mode', 'fresh', '--tag', 'S1']);
     const f = report.fallbacks.join('\n');
     assert.match(f, /Part numbers rejected/);
     assert.match(f, /Documents could not be created/);
+    assert.match(f, /Derived outputs stopped at BRK-042\.stp \(HTTP 404/);
     assert.match(f, /CA-00431 .* stays Prepare instead of In Work/);
     assert.match(f, /CA-00398 .* cancelled instead/);
     assert.equal(report.changeActions.find((c) => c.key === 'CA-00398').state, 'Cancelled');

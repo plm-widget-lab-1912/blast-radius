@@ -9,7 +9,7 @@
   'use strict';
 
   var BR = root.BlastRadius = root.BlastRadius || {};
-  BR.version = '1.1.1';
+  BR.version = '1.1.2';
 
   // Tag for Vue template strings. It only exists so editors highlight the HTML
   // and the build script can find and compact templates.

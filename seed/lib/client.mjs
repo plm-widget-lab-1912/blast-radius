@@ -122,6 +122,27 @@ export function errorText(r) {
   return msg || `HTTP ${r && r.status}`;
 }
 
+// ---------------------------------------------------------------- file server (FCS)
+// Upload one file with a check-in ticket, as Dassault's SDK does: a multipart form
+// with the ticket in "__fcs__jobTicket" and the file in "file". The answer is the receipt.
+export async function uploadToFcs(ticketUrl, ticket, filename, bytes) {
+  const form = new FormData();
+  form.append('__fcs__jobTicket', ticket);
+  form.append('file', new Blob([bytes], { type: 'application/octet-stream' }), filename);
+  let res;
+  try {
+    res = await fetch(ticketUrl, { method: 'POST', body: form });
+  } catch (e) {
+    throw new SeedError(`Cannot reach the file server at ${new URL(ticketUrl).origin} (${e.cause ? e.cause.code || e.cause.message : e.message})`);
+  }
+  const text = await res.text();
+  if (trace) trace(`POST ${redactUrl(ticketUrl)} (file ${filename}) -> ${res.status}`);
+  if (!res.ok) throw new SeedError(`The file server refused ${filename}: HTTP ${res.status} ${text.replace(/<[^>]+>/g, ' ').trim().slice(0, 160)}`, { status: res.status, detail: `HTTP ${res.status}` });
+  const receipt = text.trim();
+  if (!receipt || /<html/i.test(receipt)) throw new SeedError(`The file server returned no receipt for ${filename}`);
+  return receipt;
+}
+
 // ---------------------------------------------------------------- platform URLs
 // A cloud dashboard URL carries everything: https://r<tenant>-<region>-ifwe.3dexperience.3ds.com
 export function cloudUrls(dashboardUrl) {

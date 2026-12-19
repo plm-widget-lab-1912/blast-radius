@@ -293,7 +293,9 @@
         members(b).forEach(function (m) {
           var dos = [].concat(m.derivedOutputs || []);
           dos.forEach(function (d) {
-            var refId = d.referencedObject && d.referencedObject.id;
+            // The spec shows referencedObject both as an object and as an array.
+            var ro = [].concat(d.referencedObject || [])[0];
+            var refId = ro && (ro.id || ro.identifier);
             if (!refId) return;
             [].concat(d.derivedoutputfiles || []).forEach(function (f) {
               (out[refId] = out[refId] || []).push({

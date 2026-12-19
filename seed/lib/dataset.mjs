@@ -44,12 +44,13 @@ export function buildDataset() {
   });
   const order = bottomUp(codes, d.links);
 
-  // Derived outputs (STEP/PDF) come from CAD and cannot be faked over REST,
-  // so only drawings and documents are seeded.
+  // Drawings and documents become Documents; derived outputs (STEP/PDF) are
+  // registered through the derived-output service with small placeholder files.
   const docs = [];
+  const derived = [];
   Object.entries(d.docs).forEach(([code, list]) => list.forEach((doc) => {
-    if (doc.kind === 'Derived output') return;
-    docs.push({ key: doc.id, code, title: doc.name, kind: doc.kind, state: doc.state });
+    if (doc.kind === 'Derived output') derived.push({ key: doc.id, code, filename: doc.name, format: doc.format });
+    else docs.push({ key: doc.id, code, title: doc.name, kind: doc.kind, state: doc.state });
   }));
 
   const changeActions = d.changeActions.map((ca) => ({
@@ -60,7 +61,7 @@ export function buildDataset() {
     proposed: ca.proposed.slice(),
     demoOwner: ca.owner
   }));
-  return { items, links, order, docs, changeActions, scenarios: d.scenarios };
+  return { items, links, order, docs, derived, changeActions, scenarios: d.scenarios };
 }
 
 // Maturity graph of the standard engineering policy (VPLM_SMB_Definition):

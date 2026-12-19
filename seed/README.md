@@ -12,7 +12,8 @@ node seed/seed.mjs --config seed/my-platform.local.json
 |---|---|
 | 20 engineering items | The Volt E-Bikes set from Demo mode: 3 bikes, a service kit, frames, mounts, drive, battery packs, parts. Each title starts with its code (`BRK-042 Mounting bracket, 2 mm steel`), which is what the widget shows. Part numbers are set where the platform allows it. |
 | Product structure | 13 assemblies and 169 instances (40 cells in one pack, 10 screws in one frame...), the same where-used graph as Demo mode |
-| 12 documents | Drawings, specs, datasheets, a service manual, each attached to its part. STEP/PDF derived outputs come from CAD and can't be created this way. |
+| 12 documents | Drawings, specs, datasheets, a service manual, each attached to its part |
+| 3 derived outputs | BRK-042.stp, BRK-042.pdf and DRV-100.stp: small placeholder files (each says so inside) registered through the derived-output service, so no CAD is needed |
 | Maturity | Items are released bottom-up. The set also has an In Work product, a Frozen mount and an Obsolete bracket, so every ripple rule shows up. |
 | 5 Change Actions | Owned by **another user** (configurable), with proposed changes, in Prepare / In Work / In Approval / Complete. These are the collisions the widget finds. |
 | Change control | Switched on for released items |
@@ -51,7 +52,7 @@ When the run ends, it waits until where-used is indexed and then prints the thre
 | `--mode fresh` | A brand-new set with a new tag every run (`BR261219-1730`), so it never touches earlier sets. Use `--tag` to name it. |
 | `--ca-owner CA-00431=alice` | Who owns which Change Action, overriding the config. `all=alice` changes the default owner. Repeat the flag for more. |
 | `--reset-demo-cas` | Reuse mode: cancels other open Change Actions on the set's items, such as ones made with the widget's *Create Change Action* button in an earlier demo. Without the flag they are only listed. |
-| `--no-docs`, `--no-change-control`, `--max-instances 5`, `--no-wait` | Leave parts out, or make a lighter set |
+| `--no-docs`, `--no-derived`, `--no-change-control`, `--max-instances 5`, `--no-wait` | Leave parts out, or make a lighter set |
 
 The seeder remembers what it created in `seed/.state/<host>.json`, one entry per tag. If that file is lost, reuse mode finds the set again by searching for its tag. Each run also writes a report (ids, states, owners, fallbacks) to `seed/out/`.
 
@@ -64,6 +65,7 @@ Platforms differ by release, data model and admin settings. When one refuses som
 | Part numbers (no Enterprise Item Numbering) | creates the items without one | none: the code is in the title |
 | Part numbers already taken | uses `BRK-042-<tag>` | none |
 | Documents, or one link type | tries `PLMDocConnection`, then `Reference Document`, then skips documents | lower document counts and a slightly lower risk score |
+| Derived outputs (no derived-output service, or the file server refuses) | stops adding them and says how many are missing | up to 3 fewer documents counted |
 | Releasing an item | leaves it at the last state reached and names the rule that blocked it | that item's ripple action changes |
 | Moving Change Actions through their lifecycle over REST | leaves them in Prepare. Move them by hand in the Change Action app, then run reuse again | those collisions show as medium instead of high |
 | Completing a Change Action | cancels it | none: the widget ignores Complete and Cancelled alike |
@@ -79,6 +81,6 @@ Platforms differ by release, data model and admin settings. When one refuses som
 
 ## How it's tested
 
-`test/seed.e2e.test.mjs` runs the seeder against `test/mock-3dx.mjs`, a fake platform: 3DPassport CAS, 3DCompass and 3DSpace, with responses shaped like Dassault's OpenAPI specs. The tests then point the widget's own live adapter at the seeded data and check that where-used, collisions and ripple actions match Demo mode for all three scenarios. Other tests switch on stricter platform behaviour to check every fallback: no CA lifecycle over REST, no part numbers, no documents, the other PATCH form, 401 instead of a redirect, index lag. Two more cover batch sign-in and the error messages.
+`test/seed.e2e.test.mjs` runs the seeder against `test/mock-3dx.mjs`, a fake platform: 3DPassport CAS, 3DCompass and 3DSpace, with responses shaped like Dassault's OpenAPI specs. The tests then point the widget's own live adapter at the seeded data and check that where-used, collisions, ripple actions, document counts and the risk score match Demo mode for all three scenarios. Other tests switch on stricter platform behaviour to check every fallback: no CA lifecycle over REST, no part numbers, no documents, the other PATCH form, 401 instead of a redirect, index lag. Two more cover batch sign-in and the error messages.
 
 The real platform is the final test. Start with `--dry-run`, then run reuse on a sandbox.
