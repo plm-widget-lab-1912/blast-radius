@@ -125,10 +125,10 @@ export function errorText(r) {
 // ---------------------------------------------------------------- file server (FCS)
 // Upload one file with a check-in ticket, as Dassault's SDK does: a multipart form
 // with the ticket in "__fcs__jobTicket" and the file in "file". The answer is the receipt.
-export async function uploadToFcs(ticketUrl, ticket, filename, bytes) {
+export async function uploadToFcs(ticketUrl, ticket, filename, bytes, { ticketField = '__fcs__jobTicket', fileField = 'file' } = {}) {
   const form = new FormData();
-  form.append('__fcs__jobTicket', ticket);
-  form.append('file', new Blob([bytes], { type: 'application/octet-stream' }), filename);
+  form.append(ticketField, ticket);
+  form.append(fileField, new Blob([bytes], { type: 'application/octet-stream' }), filename);
   let res;
   try {
     res = await fetch(ticketUrl, { method: 'POST', body: form });

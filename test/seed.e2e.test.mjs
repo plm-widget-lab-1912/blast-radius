@@ -373,6 +373,54 @@ test('a children-maturity refusal right after the children were released is retr
   } finally { await mock.close(); }
 });
 
+test('CAD-only derived outputs: documents carrying the placeholder file, read by the widget as derived outputs', async () => {
+  const mock = await startMock({ users: USERS, options: { dsdoCadOnly: true } });
+  try {
+    const { report, dir, cfg } = await run(mock, ['--mode', 'fresh', '--tag', 'D1']);
+    assert.deepEqual(report.fallbacks, []);
+    assert.equal(report.derivedOutputs.filter((d) => d.as === 'document').length, 3);
+    const placeholders = [...mock.db.docs.values()].filter((d) => /derived output/i.test(d.description));
+    assert.equal(placeholders.length, 3);
+    assert.ok(placeholders.every((d) => d.files.length === 1 && d.state === 'RELEASED'));
+    // MNT-300 is frozen although the platform counts its drawing as a child.
+    assert.equal(report.items.find((i) => i.code === 'MNT-300').state, 'FROZEN');
+    const a = await widgetAdapter(mock, 'keman', 'pw-keman');
+    const live = byCode(await E.collect(a, report.items.find((i) => i.code === 'BRK-042').id, { maxDepth: 6 }));
+    const demo = await demoAnalysis('BRK-042');
+    assert.equal(live.s.docs, demo.s.docs);
+    assert.equal(live.s.risk, demo.s.risk);
+    // Reuse finds them again: nothing written.
+    const again = await runIn(dir, cfg, ['--tag', 'D1']);
+    assert.equal(again.writes, 0);
+  } finally { await mock.close(); }
+});
+
+test('an already released set gets its placeholders through the link type released parts still take', async () => {
+  const mock = await startMock({ users: USERS, options: { derivedOutputs: false, docRels: ['PLMDocConnection', 'Reference Document'] } });
+  try {
+    const { dir, cfg, report: first } = await run(mock, ['--tag', 'R9', '--no-wait']);
+    assert.equal(first.items.find((i) => i.code === 'BRK-042').state, 'RELEASED');
+    mock.opts.derivedOutputs = true; mock.opts.dsdoCadOnly = true;
+    const again = await runIn(dir, cfg, ['--tag', 'R9', '--no-wait']);
+    assert.deepEqual(again.fallbacks, []);
+    const placeholders = [...mock.db.docs.values()].filter((d) => /derived output/i.test(d.description));
+    assert.deepEqual(placeholders.map((d) => d.rel), ['Reference Document', 'Reference Document', 'Reference Document']);
+    const a = await widgetAdapter(mock, 'keman', 'pw-keman');
+    const live = byCode(await E.collect(a, first.items.find((i) => i.code === 'BRK-042').id, { maxDepth: 6 }));
+    assert.equal(live.s.docs, (await demoAnalysis('BRK-042')).s.docs);
+  } finally { await mock.close(); }
+});
+
+test('a platform with one link type and locked released parts gets a clear note', async () => {
+  const mock = await startMock({ users: USERS, options: { derivedOutputs: false } });
+  try {
+    const { dir, cfg } = await run(mock, ['--tag', 'R8', '--no-wait']);
+    mock.opts.derivedOutputs = true; mock.opts.dsdoCadOnly = true;
+    const again = await runIn(dir, cfg, ['--tag', 'R8', '--no-wait']);
+    assert.match(again.fallbacks.join('\n'), /Could not add BRK-042\.stp to BRK-042/);
+  } finally { await mock.close(); }
+});
+
 test('where-used index lag: the seeder waits, or says so when it gives up', async () => {
   const mock = await startMock({ users: USERS, options: { indexLagMs: 700 } });
   try {

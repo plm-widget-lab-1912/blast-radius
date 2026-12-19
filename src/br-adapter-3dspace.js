@@ -314,31 +314,45 @@
     });
   };
 
-  // Documents attached to the items (drawings, specifications). The link type
-  // depends on the platform's data model; the first one that answers is kept.
+  // Documents attached to the items (drawings, specifications, placeholder
+  // derived outputs). Platforms link them in different ways, and one platform can
+  // use both (a released part refuses new PLMDocConnection links but takes a
+  // Reference Document), so every link type that answers is read.
   var DOC_RELS = ['PLMDocConnection', 'Reference Document'];
   SpaceAdapter.prototype._attachedDocs = function (ids, out) {
-    var self = this;
-    if (this._docRel === false || !ids.length) return Promise.resolve(this._docRel === false ? new Error('no document service') : true);
+    var self = this, seen = {};
+    if ((this._docRels && !this._docRels.length) || !ids.length) return Promise.resolve(this._docRels && !this._docRels.length ? new Error('no document service') : true);
     function fetch(id, rel) {
       return self._req('GET', '/resources/v1/modeler/documents/parentId/' + id + '?parentRelName=' + encodeURIComponent(rel), undefined, { note: 'documents' }).then(function (b) {
         ((b && b.data) || []).forEach(function (d) {
+          if (seen[id + '|' + d.id]) return;
+          seen[id + '|' + d.id] = true;
           var e = d.dataelements || {};
+          // A document described as a derived output (the seeder's STEP/PDF placeholders
+          // on platforms without CAD) is counted as one.
+          var derived = /derived output/i.test(e.description || '');
+          var ext = /\.(stp|step|pdf|jt|3dxml|igs|iges|stl)$/i.exec(e.title || '');
           (out[id] = out[id] || []).push({
-            id: d.id, name: e.title || e.name || d.id, kind: /drw|drawing/i.test((e.title || '') + ' ' + (e.typeNLS || '')) ? 'Drawing' : (e.typeNLS || 'Document'),
-            state: BR.normState(e.state), revision: e.revision || '', format: e.fileExtension || '', isSync: true
+            id: d.id, name: e.title || e.name || d.id,
+            kind: derived ? 'Derived output' : /drw|drawing/i.test((e.title || '') + ' ' + (e.typeNLS || '')) ? 'Drawing' : (e.typeNLS || 'Document'),
+            state: BR.normState(e.state), revision: e.revision || '',
+            format: derived && ext ? ext[1].toUpperCase().replace('STP', 'STEP') : (e.fileExtension || ''), isSync: true
           });
         });
       });
     }
-    function pick(i) {
-      if (self._docRel) return Promise.resolve(self._docRel);
-      if (i >= DOC_RELS.length) { self._docRel = false; return Promise.reject(new Error('no document service')); }
-      return fetch(ids[0], DOC_RELS[i]).then(function () { self._docRel = DOC_RELS[i]; return 'first-done'; }, function () { return pick(i + 1); });
+    // The first item is asked through every link type; the ones that answer are kept.
+    function probe() {
+      if (self._docRels) return Promise.resolve(false);
+      return Promise.all(DOC_RELS.map(function (rel) {
+        return fetch(ids[0], rel).then(function () { return rel; }, function () { return null; });
+      })).then(function (r) { self._docRels = r.filter(Boolean); return true; });
     }
-    return pick(0).then(function (r) {
-      var rest = r === 'first-done' ? ids.slice(1) : ids;
-      return BR.pool(rest, self.concurrency, function (id) { return fetch(id, self._docRel).catch(function () {}); });
+    return probe().then(function (probed) {
+      if (!self._docRels.length) throw new Error('no document service');
+      var jobs = [];
+      (probed ? ids.slice(1) : ids).forEach(function (id) { self._docRels.forEach(function (rel) { jobs.push([id, rel]); }); });
+      return BR.pool(jobs, self.concurrency, function (j) { return fetch(j[0], j[1]).catch(function () {}); });
     }).then(function () { return true; }, function (err) { return err; });
   };
 

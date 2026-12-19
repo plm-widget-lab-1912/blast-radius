@@ -345,13 +345,25 @@ export class Seeder {
   }
 
   // ------------------------------------------------------------ derived outputs
-  // STEP and PDF files normally come from CAD. Here each is a small placeholder
-  // file registered through the derived-output service: ticket, upload, register.
+  // STEP and PDF files normally come from CAD. First try the real thing: a small
+  // placeholder file registered through the derived-output service (ticket,
+  // upload, register). Platforms that take derived outputs only from CAD-authored
+  // parts refuse the last step (the cloud tenant does, for any part made through
+  // the API). Then each file becomes a document on its part carrying the same
+  // placeholder file, described so the widget counts it as a derived output.
+  docRelName() {
+    return this.docRel || Object.values(this.record.docs || {}).map((d) => d.rel).find(Boolean) || 'PLMDocConnection';
+  }
+
   async seedDerived() {
     const known = (this.record.derived = this.record.derived || {});
+    this.derivedDocs = {};
+    let mode = this.record.derivedMode || 'dsdo';
     const byItem = new Map();
     this.dataset.derived.forEach((d) => { if (!byItem.has(d.code)) byItem.set(d.code, []); byItem.get(d.code).push(d); });
-    let made = 0, reused = 0;
+    let made = 0, reused = 0, withoutFile = 0;
+    const target = (code) => (['RELEASED', 'FROZEN'].includes(norm(this.dataset.items.find((i) => i.code === code).state))
+      ? norm(this.dataset.items.find((i) => i.code === code).state) : 'IN_WORK');
     for (const [code, list] of byItem) {
       const id = this.items[code].id;
       const ref = { source: '3DSpace', type: 'VPMReference', id, relativePath: `resource/v1/dseng/dseng:EngItem/${id}` };
@@ -360,31 +372,109 @@ export class Seeder {
       members(b).forEach((m) => [].concat(m.derivedOutputs || []).forEach((x) => [].concat(x.derivedoutputfiles || []).forEach((f) => have.add(f.filename))));
       for (const d of list) {
         if (have.has(d.filename)) { reused++; continue; }
-        const title = this.dataset.items.find((i) => i.code === code).shortTitle;
-        const bytes = d.format === 'PDF' ? pdfFile(code, title) : stepFile(code, title);
+        const rec = known[d.key];
+        if (rec && rec.id && await this.owner.call('GET', `${DOCS}/${rec.id}`).then(() => true, () => false)) {
+          this.derivedDocs[d.key] = { id: rec.id, target: target(code) };
+          reused++;
+          continue;
+        }
+        if (mode === 'dsdo') {
+          try {
+            await this.registerDerived(ref, code, d);
+            known[d.key] = { parent: code, filename: d.filename, as: 'derived output' };
+            made++;
+            continue;
+          } catch (e) {
+            if (!e.registerStep) {
+              this.fallback(`Derived outputs stopped at ${d.filename} (${String(e.detail || e.message).replace(/\s+/g, ' ').slice(0, 160)}). The widget counts fewer documents than Demo mode; the analysis is otherwise the same.`);
+              return;
+            }
+            mode = 'document';
+            this.log.info(`This platform takes derived outputs only from CAD-authored parts; adding the placeholder STEP/PDF files as documents the widget reads as derived outputs.`);
+          }
+        }
         try {
-          const t = await this.w(this.owner, 'POST', `${DO}/CheckinTicket`, { fileCount: '1', referencedObject: ref });
-          const data = t && t.data && (Array.isArray(t.data) ? t.data[0] : t.data);
-          const de = (data && data.dataelements) || {};
-          if (!de.ticketURL || !de.ticket) throw new SeedError('the platform returned no check-in ticket');
-          this.writes++;
-          const receipt = await uploadToFcs(de.ticketURL, de.ticket, d.filename, bytes);
-          const r = await this.w(this.owner, 'POST', `${DO}/dsdo:DerivedOutputs`, {
-            referencedObject: ref,
-            derivedoutputfiles: [{ receipt, filename: d.filename, format: d.format, checksum: md5(bytes) }]
-          });
-          const created = members(r)[0];
-          known[d.key] = { id: (created && created.derivedOutputs && created.derivedOutputs.id) || null, parent: code, filename: d.filename };
+          const doc = await this.placeholderDoc(code, id, d);
+          known[d.key] = { id: doc.id, parent: code, filename: d.filename, as: 'document', rel: doc.rel };
+          this.derivedDocs[d.key] = { id: doc.id, target: target(code) };
+          if (!doc.file) withoutFile++;
           made++;
         } catch (e) {
-          const missing = this.dataset.derived.length - made - reused;
-          this.fallback(`Derived outputs stopped at ${d.filename} (${String(e.detail || e.message).replace(/\s+/g, ' ').slice(0, 160)}). ` +
-            `The widget counts ${missing} fewer document(s) than Demo mode; the analysis is otherwise the same.`);
+          this.fallback(`Could not add ${d.filename} to ${code} (${String(e.detail || e.message).replace(/\s+/g, ' ').slice(0, 120)}).` +
+            ' The widget counts fewer documents than Demo mode; the analysis is otherwise the same.');
+          this.record.derivedMode = mode;
           return;
         }
       }
     }
-    this.log.ok(`${made} derived output(s) added as placeholder files${reused ? `, ${reused} already there` : ''}.`);
+    this.record.derivedMode = mode;
+    this.log.ok(`${made} derived output(s) added${mode === 'document' ? ' as documents with a placeholder file' : ' as placeholder files'}${reused ? `, ${reused} already there` : ''}.`);
+    if (withoutFile) this.log.info(`${withoutFile} of them have no file attached (${this.fileWhy || 'the file service refused it'}); the widget counts them all the same.`);
+  }
+
+  // A document carrying the placeholder file. Linked like the other documents
+  // when the part allows it; a released part may refuse new links of that kind
+  // but take the other one (cloud: PLMDocConnection refused, Reference Document taken).
+  async placeholderDoc(code, parentId, d) {
+    const title = this.dataset.items.find((i) => i.code === code).shortTitle;
+    const bytes = d.format === 'PDF' ? pdfFile(code, title) : stepFile(code, title);
+    let files = null;
+    try {
+      const t = await this.w(this.owner, 'PUT', `${DOCS}/files/CheckinTicket`);
+      const de = (t && t.data && t.data[0] && t.data[0].dataelements) || {};
+      if (!de.ticketURL || !de.ticket) throw new SeedError('no check-in ticket');
+      const receipt = await uploadToFcs(de.ticketURL, de.ticket, d.filename, bytes, { ticketField: de.ticketparamname || '__fcs__jobTicket', fileField: 'file_0' });
+      files = [{ dataelements: { title: d.filename, receipt } }];
+    } catch (e) {
+      this.fileWhy = String(e.detail || e.message).replace(/\s+/g, ' ').slice(0, 100);
+    }
+    const first = this.docRelName();
+    const rels = [first, ...['PLMDocConnection', 'Reference Document'].filter((r) => r !== first)];
+    let last;
+    for (const withFiles of files ? [files, null] : [null]) {
+      for (const rel of rels) {
+        try {
+          const res = await this.w(this.owner, 'POST', `${DOCS}?parentRelName=${encodeURIComponent(rel)}`, {
+            data: [{
+              type: 'Document',
+              dataelements: {
+                title: d.filename,
+                description: `Derived output placeholder (${d.format}) for ${code}. Not a real CAD export. ${marker(this.tag)}`,
+                parentId, parentRelName: rel, parentDirection: 'from'
+              },
+              ...(withFiles ? { relateddata: { files: withFiles } } : {})
+            }]
+          });
+          const doc = (res && res.data && res.data[0]) || members(res)[0];
+          if (!doc || !doc.id) throw new SeedError('the platform returned no id');
+          return { id: doc.id, rel, file: !!withFiles };
+        } catch (e) {
+          if (!(e.status >= 400 && e.status < 500)) throw e;
+          last = e;
+        }
+      }
+    }
+    throw last;
+  }
+
+  async registerDerived(ref, code, d) {
+    const title = this.dataset.items.find((i) => i.code === code).shortTitle;
+    const bytes = d.format === 'PDF' ? pdfFile(code, title) : stepFile(code, title);
+    const t = await this.w(this.owner, 'POST', `${DO}/CheckinTicket`, { fileCount: '1', referencedObject: ref });
+    const data = t && t.data && (Array.isArray(t.data) ? t.data[0] : t.data);
+    const de = (data && data.dataelements) || {};
+    if (!de.ticketURL || !de.ticket) throw new SeedError('the platform returned no check-in ticket');
+    this.writes++;
+    const receipt = await uploadToFcs(de.ticketURL, de.ticket, d.filename, bytes);
+    try {
+      await this.w(this.owner, 'POST', `${DO}/dsdo:DerivedOutputs`, {
+        referencedObject: ref,
+        derivedoutputfiles: [{ receipt, filename: d.filename, format: d.format, checksum: md5(bytes) }]
+      });
+    } catch (e) {
+      if (e.status >= 400 && e.status < 500) e.registerStep = true;
+      throw e;
+    }
   }
 
   // ------------------------------------------------------------ maturity
@@ -440,17 +530,19 @@ export class Seeder {
           };
           try {
             await change(batch);
+            this.transitions = (this.transitions || 0) + batch.length;
             batch.forEach((m) => { m.obj.current = to; stillOpen.push(m.obj); });
           } catch (e) {
             for (const m of batch) {
               try {
                 await change([m]);
+                this.transitions = (this.transitions || 0) + 1;
                 m.obj.current = to; stillOpen.push(m.obj);
               } catch (e2) {
                 // A rule about the children's maturity can be checked against a copy that lags a few
                 // seconds behind (seen on cloud right after the children were released): wait, try once more.
                 const msg = String(e2.detail || e2.message);
-                if (/child/i.test(msg) && this.options.lifecycleRetrySeconds > 0) {
+                if (/child/i.test(msg) && this.options.lifecycleRetrySeconds > 0 && this.transitions > 0) {
                   this.log.info(`${m.obj.code}: ${m.obj.current} -> ${to} refused over its children's maturity; retrying in ${this.options.lifecycleRetrySeconds}s.`);
                   await sleep(this.options.lifecycleRetrySeconds * 1000);
                   try { await change([m]); m.obj.current = to; stillOpen.push(m.obj); continue; } catch (e3) { /* fall through */ }
@@ -468,7 +560,19 @@ export class Seeder {
   }
 
   async seedMaturity() {
-    // Layers: leaves (no children) first, so parents are released after their parts.
+    // Documents first: some platforms count attached documents as children when an
+    // assembly is frozen (the cloud tenant refused MNT-300 while its drawing was In Work).
+    const docObjs = [
+      ...(this.options.documents ? Object.entries(this.docs) : []),
+      ...Object.entries(this.derivedDocs || {})
+    ].map(([key, x]) => ({ id: x.id, code: key, target: x.target }));
+    if (docObjs.length) {
+      const r = await this.advance(this.owner, docObjs, MATURITY_ORDER, 'documents');
+      if (r.failed.length) this.fallback(`${r.failed.length} document(s) not at their demo maturity (${r.failed[0].obj.code}: ${r.failed[0].why.slice(0, 100)}). Shown as In Work in the inspector; no effect on the analysis.`);
+      else this.log.ok(`${r.done.length} document(s) at their demo maturity.`);
+    }
+
+    // Items in layers: leaves (no children) first, so parents are released after their parts.
     const depth = {};
     const kids = {};
     this.dataset.links.forEach((l) => { (kids[l.parent] = kids[l.parent] || []).push(l.child); });
@@ -484,18 +588,13 @@ export class Seeder {
       const r = await this.advance(this.owner, objs, MATURITY_ORDER, 'items');
       moved += this.writes - before;
       r.done.concat(r.failed.map((f) => f.obj), r.beyond).forEach((o) => { this.items[o.code].state = o.current; });
-      r.failed.forEach((f) => this.fallback(`${f.obj.code} stays ${f.obj.current || 'as is'} instead of ${f.obj.target}: ${f.why}`));
+      r.failed.forEach((f) => this.fallback(`${f.obj.code} stays ${f.obj.current || 'as is'} instead of ${f.obj.target}: ${f.why}` +
+        (/child/i.test(f.why) ? ' Its children here include attached documents; check their maturity too.' : '')));
       r.beyond.forEach((o) => this.log.warn(`${o.code} is already ${o.current}, beyond its demo state ${o.target}; left as is.`));
     }
     const ok = this.dataset.items.filter((i) => norm(this.items[i.code].state) === norm(i.state)).length;
     this.log.ok(`${ok}/${this.dataset.items.length} items at their demo maturity (${moved} transition call(s)).`);
 
-    if (this.options.documents && Object.keys(this.docs).length) {
-      const objs = Object.entries(this.docs).map(([key, x]) => ({ id: x.id, code: key, target: x.target }));
-      const r = await this.advance(this.owner, objs, MATURITY_ORDER, 'documents');
-      if (r.failed.length) this.fallback(`${r.failed.length} document(s) not released (${r.failed[0].why.slice(0, 100)}). Shown as In Work in the inspector; no effect on the analysis.`);
-      else this.log.ok(`${r.done.length} document(s) at their demo maturity.`);
-    }
   }
 
   // ------------------------------------------------------------ change actions
@@ -804,7 +903,7 @@ export class Seeder {
       dataOwner: this.owner.login, writes: this.writes, indexed: this.indexed !== false,
       items, changeActions: cas,
       documents: Object.entries(this.docs).map(([k, d]) => ({ key: k, id: d.id, parent: d.parent })),
-      derivedOutputs: Object.entries(this.record.derived || {}).map(([k, d]) => ({ key: k, parent: d.parent, filename: d.filename })),
+      derivedOutputs: Object.entries(this.record.derived || {}).map(([k, d]) => ({ key: k, parent: d.parent, filename: d.filename, as: d.as })),
       fallbacks: this.fallbacks,
       scenarios: this.dataset.scenarios.map((s) => ({ code: s.id, id: this.items[s.id].id, title: this.items[s.id].title, headline: s.headline }))
     };

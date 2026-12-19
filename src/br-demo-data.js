@@ -81,7 +81,7 @@
                 doc('DO-BRK-042-STEP', 'BRK-042.stp', 'Derived output', 'RELEASED', 'C', 'STEP'),
                 doc('DO-BRK-042-PDF', 'BRK-042.pdf', 'Derived output', 'RELEASED', 'C', 'PDF')],
     'MNT-100': [doc('DRW-MNT-100', 'DRW-MNT-100 mount assembly drawing', 'Drawing', 'RELEASED', 'B')],
-    'MNT-300': [doc('DRW-MNT-300', 'DRW-MNT-300 mount drawing', 'Drawing', 'IN_WORK', 'A')],
+    'MNT-300': [doc('DRW-MNT-300', 'DRW-MNT-300 mount drawing', 'Drawing', 'FROZEN', 'A')],
     'CTRL-100': [doc('DRW-CTRL-100', 'DRW-CTRL-100 controller drawing', 'Drawing', 'RELEASED', 'D'),
                  doc('SPEC-CTRL-100', 'SPEC-CTRL-100 thermal specification', 'Document', 'RELEASED', '2')],
     'FRM-100': [doc('DRW-FRM-100', 'DRW-FRM-100 frame drawing', 'Drawing', 'RELEASED', 'C')],

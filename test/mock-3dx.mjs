@@ -16,6 +16,7 @@ export function startMock({ users, tenant = 'R1000000000001', options = {} } = {
     partNumbers: 'ok',         // 'ok' | 'reject' | 'unique'
     docs: true,                // documents service present
     docRel: 'PLMDocConnection',
+    docRels: null,             // several link types accepted (cloud: both); defaults to [docRel]
     caPatchForm: 'array',      // which "add" form PATCH accepts: 'array' | 'object' | 'both'
     indexLagMs: 0,             // search/locate only see objects older than this
     releaseNeedsChildren: true,
@@ -30,8 +31,11 @@ export function startMock({ users, tenant = 'R1000000000001', options = {} } = {
     freezeNeedsChildren: true, // FROZEN needs every direct child Released or Frozen
     childCheckLagMs: 0,        // that check sees children's state changes this late (cloud: seconds)
     derivedOutputs: true,      // the derived-output service (dsdo) and its file server
+    dsdoCadOnly: false,        // registering refuses parts without CAD data (seen on the cloud tenant)
+    noLinksOnReleased: true,   // a released part takes no new PLMDocConnection links (Reference Document still allowed)
     ...options
   };
+  const docRels = () => opts.docRels || [opts.docRel];
   const db = { items: new Map(), inst: new Map(), cas: new Map(), docs: new Map(), dos: new Map(), cc: new Set(), usedPn: new Set(), fcsTickets: new Map(), receipts: new Map(), writes: 0, calls: [] };
   const tickets = new Map(), tgts = new Map(), sessions = new Map(), lts = new Set();
   let seq = 1000;
@@ -279,7 +283,8 @@ export function startMock({ users, tenant = 'R1000000000001', options = {} } = {
         if (!isCA && nextState === 'FROZEN' && opts.freezeNeedsChildren) {
           // Cloud checks children against a copy that lags behind recent state changes.
           const seen = (k) => (Date.now() - (k.stateAt || 0) < opts.childCheckLagMs ? k.prevState : k.state);
-          const kids = [...db.inst.values()].filter((x) => x.parent === id).map((x) => db.items.get(x.child));
+          const kids = [...db.inst.values()].filter((x) => x.parent === id).map((x) => db.items.get(x.child))
+            .concat([...db.docs.values()].filter((d) => d.parentId === id && d.rel === 'PLMDocConnection'));   // attached documents count too
           if (kids.some((k) => !['RELEASED', 'FROZEN'].includes(seen(k)))) {
             return err(res, 500, `You cannot change the maturity of "${o.title} A".\nReason: All its direct children must be in one of these maturity states: Released, Frozen.`);
           }
@@ -357,18 +362,33 @@ export function startMock({ users, tenant = 'R1000000000001', options = {} } = {
         const e = spec.dataelements || {};
         if (e.parentId) {
           if (!db.items.has(e.parentId)) return err(res, 400, 'parent not found');
-          if (e.parentRelName !== opts.docRel) return err(res, 400, `Relationship ${e.parentRelName} not allowed between VPMReference and Document`);
+          if (!docRels().includes(e.parentRelName)) return err(res, 400, `Relationship ${e.parentRelName} not allowed between VPMReference and Document`);
+          if (opts.noLinksOnReleased && e.parentRelName === 'PLMDocConnection' && !['IN_WORK', 'PRIVATE'].includes(db.items.get(e.parentId).state)) {
+            return send(res, 400, { success: false, statusCode: 400, error: 'No access to the user to perform this action' });
+          }
+        }
+        const files = [];
+        for (const f of (spec.relateddata && spec.relateddata.files) || []) {
+          const up = db.receipts.get(f.dataelements && f.dataelements.receipt);
+          if (!up) return err(res, 400, 'Invalid receipt');
+          files.push({ id: uid(), title: f.dataelements.title, checksum: up.checksum });
         }
         const d = { id: uid(), name: `doc-${tenant}-${String(++seq).padStart(8, '0')}`, title: e.title || '', description: e.description || '',
-          state: 'IN_WORK', revision: 'A', parentId: e.parentId || null, rel: e.parentRelName || null, created: Date.now() };
+          state: 'IN_WORK', revision: 'A', parentId: e.parentId || null, rel: e.parentRelName || null, files, created: Date.now() };
         db.docs.set(d.id, d); out.push(docOut(d));
       }
       return send(res, 200, { success: true, data: out });
     }
+    if (p === `${DOCS}/files/CheckinTicket` && m === 'PUT') {
+      const ticket = 'FCST-' + uid();
+      db.fcsTickets.set(ticket, 'document');
+      return send(res, 200, { success: true, data: [{ dataelements: { ticketURL: `${base}/fcs/servlet/fcs/checkin`, ticket, ticketparamname: '__fcs__jobTicket' } }] });
+    }
     mm = /^\/resources\/v1\/modeler\/documents\/parentId\/([0-9A-F]+)$/.exec(p);
     if (mm) {
-      if (q.get('parentRelName') !== opts.docRel) return err(res, 400, 'Unknown relationship');
-      const list = [...db.docs.values()].filter((d) => d.parentId === mm[1] && d.rel === opts.docRel);
+      const rel = q.get('parentRelName');
+      if (!docRels().includes(rel)) return err(res, 400, 'Unknown relationship');
+      const list = [...db.docs.values()].filter((d) => d.parentId === mm[1] && d.rel === rel);
       return send(res, 200, { success: true, data: list.map(docOut) });
     }
     mm = /^\/resources\/v1\/modeler\/documents\/([0-9A-F]+)$/.exec(p);
@@ -389,6 +409,7 @@ export function startMock({ users, tenant = 'R1000000000001', options = {} } = {
     if (p === `${DSDO}/dsdo:DerivedOutputs` && m === 'POST') {
       const it = refOf(body.referencedObject);
       if (!it) return err(res, 400, 'referencedObject not found');
+      if (opts.dsdoCadOnly) return send(res, 400, { status: 400, message: 'Error in Adding Derived Outputs' });
       const files = [];
       for (const f of body.derivedoutputfiles || []) {
         const up = db.receipts.get(f.receipt);
@@ -438,7 +459,7 @@ export function startMock({ users, tenant = 'R1000000000001', options = {} } = {
   async function fcs(req, res) {
     const raw = await readBody(req);
     const t = /name="__fcs__jobTicket"\r\n\r\n([^\r]+)\r\n/.exec(raw);
-    const f = /name="file"; filename="([^"]+)"\r\n(?:Content-Type:[^\r]*\r\n)?\r\n([\s\S]*?)\r\n--/.exec(raw);
+    const f = /name="file[^"]*"; filename="([^"]+)"\r\n(?:Content-Type:[^\r]*\r\n)?\r\n([\s\S]*?)\r\n--/.exec(raw);
     if (!t || !db.fcsTickets.has(t[1])) return send(res, 401, 'Invalid FCS ticket');
     if (!f) return send(res, 400, 'No file');
     db.fcsTickets.delete(t[1]);

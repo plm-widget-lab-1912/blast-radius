@@ -13,7 +13,7 @@ node seed/seed.mjs --config seed/my-platform.local.json
 | 20 engineering items | The Volt E-Bikes set from Demo mode: 3 bikes, a service kit, frames, mounts, drive, battery packs, parts. Each title starts with its code (`BRK-042 Mounting bracket, 2 mm steel`), which is what the widget shows. Part numbers are set where the platform allows it. |
 | Product structure | 13 assemblies and 169 instances (40 cells in one pack, 10 screws in one frame...), the same where-used graph as Demo mode |
 | 12 documents | Drawings, specs, datasheets, a service manual, each attached to its part |
-| 3 derived outputs | BRK-042.stp, BRK-042.pdf and DRV-100.stp: small placeholder files (each says so inside) registered through the derived-output service, so no CAD is needed |
+| 3 derived outputs | BRK-042.stp, BRK-042.pdf and DRV-100.stp: small placeholder files (each says so inside), so no CAD is needed. Registered through the derived-output service where the platform allows it; platforms that take derived outputs only from CAD parts (the cloud does) get a document per file carrying the placeholder, which the widget counts as a derived output |
 | Maturity | Items are released bottom-up. The set also has an In Work product, a Frozen mount and an Obsolete bracket, so every ripple rule shows up. |
 | 5 Change Actions | Owned by **another user** (configurable), with proposed changes, in Prepare / In Work / In Approval / Complete. These are the collisions the widget finds. |
 | Change control | Switched on for released items |
@@ -65,7 +65,7 @@ Platforms differ by release, data model and admin settings. When one refuses som
 | Part numbers (no Enterprise Item Numbering) | creates the items without one | none: the code is in the title |
 | Part numbers already taken | uses `BRK-042-<tag>` | none |
 | Documents, or one link type | tries `PLMDocConnection`, then `Reference Document`, then skips documents | lower document counts and a slightly lower risk score |
-| Derived outputs (no derived-output service, or the file server refuses) | stops adding them and says how many are missing | up to 3 fewer documents counted |
+| Derived outputs (no derived-output service, no document service, or a released part refuses every link type) | stops adding them and says which file it stopped at | up to 3 fewer documents counted |
 | Releasing an item | leaves it at the last state reached and names the rule that blocked it | that item's ripple action changes |
 | Moving Change Actions through their lifecycle over REST | leaves them in Prepare. Move them by hand in the Change Action app, then run reuse again | those collisions show as medium instead of high |
 | Completing a Change Action | cancels it | none: the widget ignores Complete and Cancelled alike |
