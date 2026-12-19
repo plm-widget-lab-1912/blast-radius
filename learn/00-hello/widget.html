@@ -1,0 +1,111 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd">
+<!--
+    Lesson 0: the smallest widget.
+
+    A widget is one web page. 3DDashboard fetches this file ON ITS SERVER, checks it
+    is well-formed XHTML, and shows it inside a tile. While it runs there, the
+    dashboard hands the page one object called `widget`: the tile itself.
+
+    Run it two ways:
+      1. Open this file in a browser: no dashboard, so we fake `widget` (see FAKE below).
+      2. 3DDashboard > Run Your App > paste this file's https URL.
+    Compare what the page reports in each.
+-->
+<html xmlns="http://www.w3.org/1999/xhtml" xmlns:widget="http://www.netvibes.com/ns/">
+    <head>
+        <!-- (1) Identity: the tile's default title and what the app catalogue shows. -->
+        <title>Lesson 0: Hello widget</title>
+        <meta http-equiv="Content-Type" content="text/html; charset=utf-8" />
+        <meta name="author" content="Widget Lab" />
+        <meta name="description" content="The smallest 3DEXPERIENCE widget: lifecycle events and where it runs." />
+        <meta name="apiVersion" content="1.3" />
+
+        <!-- (2) Looks: plain CSS. Prefix your classes; the dashboard has its own CSS. -->
+        <style type="text/css">
+            .l0 { font: 13px Arial, sans-serif; color: #24313a; padding: 12px; }
+            .l0 h3 { margin: 0 0 8px; font-size: 16px; }
+            .l0 table { border-collapse: collapse; margin-bottom: 10px; }
+            .l0 td { padding: 3px 10px 3px 0; vertical-align: top; }
+            .l0 td:first-child { color: #6b7880; white-space: nowrap; }
+            .l0 .yes { color: #1d7a3a; font-weight: bold; }
+            .l0 .no { color: #a12020; font-weight: bold; }
+            .l0 ol { margin: 4px 0 0; padding-left: 20px; color: #3d4b55; }
+        </style>
+
+        <!-- (3) Behaviour. Inline scripts get re-minified by the dashboard server,
+             so keep them plain ES5 (var, function; no let, const, =>). CDATA lets
+             the XHTML parser ignore characters like < and & inside the script. -->
+        <script type="text/javascript">
+        //<![CDATA[
+        (function () {
+            'use strict';
+
+            // Inside 3DDashboard this global exists. In a plain browser tab it doesn't.
+            var inDashboard = typeof widget !== 'undefined' && widget && typeof widget.addEvent === 'function';
+
+            // FAKE: a stand-in with the same few members we use, so the page also runs
+            // in a normal browser. Blast Radius does the same thing (br-platform.js).
+            var w = inDashboard ? widget : {
+                body: null,
+                uwaUrl: window.location.href,
+                setTitle: function (t) { document.title = t; },
+                addEvent: function (name, fn) {
+                    if (name !== 'onLoad') return;   // only onLoad ever fires outside a dashboard
+                    document.addEventListener('DOMContentLoaded', function () {
+                        w.body = document.getElementById('root');
+                        fn();
+                    });
+                }
+            };
+
+            var log = [];   // every lifecycle event we receive, in order
+
+            function row(label, value) {
+                return '<tr><td>' + label + '</td><td>' + value + '</td></tr>';
+            }
+            function yesNo(b) {
+                return b ? '<span class="yes">yes</span>' : '<span class="no">no</span>';
+            }
+
+            function render() {
+                // `require` + `define` is the AMD loader. Its presence is the door to the
+                // DS/... modules (login, REST calls, drag and drop) used from Lesson 2 on.
+                var hasAmd = typeof window.require === 'function' && typeof window.define === 'function';
+                w.body.innerHTML =
+                    '<div class="l0">' +
+                    '<h3>Hello, widget</h3>' +
+                    '<table>' +
+                    row('Running inside 3DDashboard', yesNo(inDashboard)) +
+                    row('DS modules reachable (AMD)', yesNo(hasAmd)) +
+                    row('This file was loaded from', String(w.uwaUrl || '(unknown)')) +
+                    row('Tile id', String(inDashboard ? w.id : '(no tile)')) +
+                    row('Tile width', (w.body.offsetWidth || '?') + ' px') +
+                    '</table>' +
+                    'Events received, in order:<ol><li>' + log.join('</li><li>') + '</li></ol>' +
+                    '</div>';
+            }
+
+            function note(name) {
+                log.push(name + ' at ' + new Date().toLocaleTimeString());
+                render();
+            }
+
+            // The lifecycle. onLoad: the tile is ready, draw into w.body.
+            w.addEvent('onLoad', function () {
+                w.setTitle('Hello from Lesson 0');   // overrides <title> on the tile
+                note('onLoad');
+            });
+            // Fired by the tile's Refresh menu item.
+            w.addEvent('onRefresh', function () { note('onRefresh'); });
+            // Fired when the tile is resized or the dashboard layout changes.
+            w.addEvent('onResize', function () { note('onResize'); });
+        })();
+        //]]>
+        </script>
+    </head>
+    <!-- (4) Initial content, shown until onLoad replaces it. -->
+    <body>
+        <div id="root"><p>Loading...</p></div>
+    </body>
+</html>
