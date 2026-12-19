@@ -1,1 +1,6 @@
 node_modules/
+
+# Seeder: local state, reports and real configs (keep credentials and tenant details out of git)
+seed/.state/
+seed/out/
+seed/*.local.json

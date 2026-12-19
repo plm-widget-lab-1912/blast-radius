@@ -16,6 +16,7 @@
  *   POST  /resources/v1/modeler/dslc/changeaction                      create CA
  *   PATCH /resources/v1/modeler/dslc/changeaction/{id}                 add proposed changes (max 150 per call)
  *   POST  /resources/v1/modeler/dsdo/dsdo:DerivedOutputs/Locate        derived outputs (STEP, PDF...)
+ *   GET   /resources/v1/modeler/documents/parentId/{id}                documents attached to an item
  *
  * All calls go through DS/WAFData (platform.request), which handles 3DPassport
  * authentication and cross-domain access from the widget frame.
@@ -42,9 +43,19 @@
     this._caIndex = null;
   }
 
+  // Platforms autoname items (prd-R1132...-00001234), so the label comes from
+  // the part number or the title. A title that starts with a code ("BRK-042
+  // Mounting bracket") is split into label and subtitle.
+  var CODE_TITLE = /^((?=\S*\d)(?=\S*[-_.])[A-Za-z0-9][\w.\/-]{2,})\s+(\S.*)$/;
   function toItem(m) {
+    var ref = m['dseng:EnterpriseReference'] || {};
+    var pn = m.partNumber || ref.partNumber || '';
+    var title = m.title || '';
+    var split = CODE_TITLE.exec(title);
+    var name = pn || (split && split[1]) || title || m.name || m.id;
+    var sub = split ? split[2] : (title && name !== title ? title : (name !== m.name ? m.name || '' : ''));
     return {
-      id: m.id, name: m.name || m.id, title: m.title || '', revision: m.revision || '',
+      id: m.id, name: name, title: sub, dbName: m.name || '', revision: m.revision || '',
       state: BR.normState(m.state), type: m.type || '', owner: m.owner || '', modified: m.modified || '',
       organization: m.organization || '', collabspace: m.collabspace || '', cestamp: m.cestamp || ''
     };
@@ -258,7 +269,7 @@
   // linked back to parts by a public "locate" call in R2023x.
   SpaceAdapter.prototype.getDocuments = function (ids) {
     var self = this, out = {};
-    return Promise.all(BR.chunk(ids, 20).map(function (batch) {
+    var derived = Promise.all(BR.chunk(ids, 20).map(function (batch) {
       var body = { referencedObject: batch.map(function (id) {
         return { source: '3DSpace', type: 'VPMReference', id: id, relativePath: 'resource/v1/dseng/dseng:EngItem/' + id };
       }) };
@@ -277,7 +288,40 @@
           });
         });
       });
-    })).then(function () { return out; });
+    })).then(function () { return true; }, function (err) { return err; });
+    return Promise.all([derived, this._attachedDocs(ids, out)]).then(function (r) {
+      // Only an error if neither source answered.
+      if (r[0] !== true && r[1] !== true) throw r[0];
+      return out;
+    });
+  };
+
+  // Documents attached to the items (drawings, specifications). The link type
+  // depends on the platform's data model; the first one that answers is kept.
+  var DOC_RELS = ['PLMDocConnection', 'Reference Document'];
+  SpaceAdapter.prototype._attachedDocs = function (ids, out) {
+    var self = this;
+    if (this._docRel === false || !ids.length) return Promise.resolve(this._docRel === false ? new Error('no document service') : true);
+    function fetch(id, rel) {
+      return self._req('GET', '/resources/v1/modeler/documents/parentId/' + id + '?parentRelName=' + encodeURIComponent(rel), undefined, { note: 'documents' }).then(function (b) {
+        ((b && b.data) || []).forEach(function (d) {
+          var e = d.dataelements || {};
+          (out[id] = out[id] || []).push({
+            id: d.id, name: e.title || e.name || d.id, kind: /drw|drawing/i.test((e.title || '') + ' ' + (e.typeNLS || '')) ? 'Drawing' : (e.typeNLS || 'Document'),
+            state: BR.normState(e.state), revision: e.revision || '', format: e.fileExtension || '', isSync: true
+          });
+        });
+      });
+    }
+    function pick(i) {
+      if (self._docRel) return Promise.resolve(self._docRel);
+      if (i >= DOC_RELS.length) { self._docRel = false; return Promise.reject(new Error('no document service')); }
+      return fetch(ids[0], DOC_RELS[i]).then(function () { self._docRel = DOC_RELS[i]; return 'first-done'; }, function () { return pick(i + 1); });
+    }
+    return pick(0).then(function (r) {
+      var rest = r === 'first-done' ? ids.slice(1) : ids;
+      return BR.pool(rest, self.concurrency, function (id) { return fetch(id, self._docRel).catch(function () {}); });
+    }).then(function () { return true; }, function (err) { return err; });
   };
 
   SpaceAdapter.prototype._proposed = function (p, spec) {

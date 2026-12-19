@@ -6,8 +6,9 @@
     "test": "test"
   },
   "scripts": {
-    "test": "node --test test/engine.test.js && node test/ui.smoke.js",
-    "build": "node tools/build.mjs"
+    "test": "node --test test/engine.test.js test/seed.e2e.test.mjs && node test/ui.smoke.js",
+    "build": "node tools/build.mjs",
+    "seed": "node seed/seed.mjs"
   },
   "keywords": [],
   "author": "",
@@ -19,5 +20,8 @@
   "devDependencies": {
     "jsdom": "^25.0.1"
   },
-  "private": true
+  "private": true,
+  "engines": {
+    "node": ">=18"
+  }
 }

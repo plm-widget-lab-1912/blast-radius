@@ -1,0 +1,59 @@
+{
+  "_readme": "Copy to e.g. seed/my-platform.json (git-ignored as *.local.json or keep it outside the repo). Passwords never go in this file: set BR_PW_<USERKEY> environment variables or type them when asked.",
+
+  "platform": {
+    "_cloud": "Cloud: paste your dashboard URL; 3DPassport and 3DSpace are found from it.",
+    "dashboardUrl": "https://r1132100867374-us1-ifwe.3dexperience.3ds.com",
+
+    "_onPremise": "On-premise (or if discovery fails): set spaceUrl, and passportUrl if it isn't found automatically.",
+    "spaceUrl": "",
+    "passportUrl": "",
+
+    "_tls": "Corporate CA: run with NODE_EXTRA_CA_CERTS=/path/ca.pem. insecureTls turns certificate checks off (last resort).",
+    "insecureTls": false
+  },
+
+  "users": {
+    "main": {
+      "username": "your.login",
+      "collabSpace": "Common Space",
+      "_optional": "organization, securityContext (e.g. \"VPLMProjectLeader.Company Name.Common Space\"), passwordEnv (default BR_PW_MAIN)"
+    },
+    "colleague": {
+      "username": "colleague.login",
+      "collabSpace": "Common Space"
+    },
+    "_batch": {
+      "_comment": "Example of a user signed in through a batch service (SSO platforms). Rename the key (remove the underscore) to use it.",
+      "username": "service.user",
+      "auth": "batch",
+      "serviceName": "my-batch-service",
+      "serviceSecretEnv": "BR_SERVICE_SECRET",
+      "collabSpace": "Common Space"
+    }
+  },
+
+  "dataOwner": "main",
+  "reviewer": "main",
+
+  "changeActions": {
+    "_comment": "Who owns each Change Action (user keys above). Missing keys use 'default'. Override at run time with --ca-owner CA-00431=main.",
+    "default": "colleague",
+    "CA-00431": "colleague",
+    "CA-00455": "colleague",
+    "CA-00460": "colleague",
+    "CA-00472": "colleague",
+    "CA-00398": "colleague"
+  },
+
+  "options": {
+    "mode": "reuse",
+    "tag": "DEMO",
+    "partNumbers": true,
+    "documents": true,
+    "changeControl": true,
+    "maxInstancesPerLink": 0,
+    "waitForIndexMinutes": 10,
+    "pollSeconds": 15
+  }
+}

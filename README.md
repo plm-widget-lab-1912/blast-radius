@@ -1,6 +1,6 @@
 # Blast Radius: change impact analysis widget for 3DEXPERIENCE
 
-Drop an Engineering Item on the widget. It walks **where-used** up to every top-level product, works out what must be revised (form-fit-function rules), finds **collisions with open Change Actions**, lists the drawings and derived outputs that go stale, scores the risk, and drafts the **Change Action** with every proposed change filled in.
+Drop an Engineering Item on the widget. It walks **where-used** up to every top-level product, works out what must be revised (form-fit-function rules), finds **collisions with open Change Actions**, lists the drawings, documents and derived outputs that go stale, scores the risk, and drafts the **Change Action** with every proposed change filled in.
 
 Vue 3, no build step, no npm needed to run. Two data sources behind one interface:
 
@@ -33,6 +33,9 @@ Widget preference **Data source**:
 - `Demo data`
 
 The other preferences are where-used depth, revision policy, and how many recent CAs to scan for collisions.
+
+### 4. Demo data on a real platform
+`node seed/seed.mjs --config <your config>` creates the same Volt E-Bikes set on any 3DEXPERIENCE platform, cloud or on-premise. It covers items, structure, documents and maturity, plus Change Actions owned by another user. Re-run it in `reuse` mode before every demo, or use `fresh` for a new tagged set. Setup, options and the fallback for each refusal are in [seed/README.md](seed/README.md).
 
 ---
 
@@ -76,7 +79,7 @@ Layers: **platform** (environment) → **adapter** (data) → **engine** (rules,
 - Collisions: CAs in *In Work / In Approval / Approved* count as active (high); *Prepare* counts as draft (medium); *Complete / Cancelled* are ignored.
 
 ### Live API map
-Checked against Dassault's current OpenAPI specs (dseng v1, dslc Change Action v1, dsdo v1) and their .NET SDK. The live adapter has **not** run against an R2023x 3DSpace yet; the cloud tenant used for testing has no 3DSpace. Details can differ on your fix pack, so see the checklist below.
+Checked against Dassault's current OpenAPI specs (dseng v1, dslc Change Action v1, dsdo v1, dsdoc v1) and their .NET SDK. It is tested end to end against a mock platform built from those specs (`test/mock-3dx.mjs`). It has **not** run against a real R2023x 3DSpace yet; the cloud tenant used for testing has no 3DSpace. Details can differ on your fix pack, so see the checklist below.
 
 | Step | Call |
 |---|---|
@@ -90,6 +93,7 @@ Checked against Dassault's current OpenAPI specs (dseng v1, dslc Change Action v
 | Collision scan | `GET /resources/v1/modeler/dslc/changeaction/search?$top=N`, then `GET …/changeaction/{id}?$fields=proposedChanges` (cached 5 min) |
 | CA details | `GET /resources/v1/modeler/dslc/changeaction/{id}?$fields=members` |
 | Derived outputs | `POST /resources/v1/modeler/dsdo/dsdo:DerivedOutputs/Locate` |
+| Attached documents | `GET /resources/v1/modeler/documents/parentId/{id}?parentRelName=PLMDocConnection` (falls back to `Reference Document`; the first that answers is kept) |
 | Create CA | `POST /resources/v1/modeler/dslc/changeaction` `{title, description, severity}` |
 | Add proposed changes | `PATCH /resources/v1/modeler/dslc/changeaction/{id}` `{cestamp, add:[{proposedChanges:[{where, target, why, whats:[{what:'Modify'}]}]}]}` (max 150 per call) |
 
@@ -98,7 +102,8 @@ Targets: Revise → `NewVersion`, New P/N → `NewBranch` (+ `duplicationString`
 **Check on your first live run (open the API trace):**
 - `dslc:changeControl` may not exist on older R2023x fix packs. The collision scan of recent CAs still works without it.
 - The spec types `add` as an array; some releases want an object. The adapter tries the array form, then retries with the object on HTTP 400.
-- Drawings: the demo shows them, but there is no public "drawings of this part" call in R2023x, so live mode shows derived outputs only.
+- Documents: live mode shows derived outputs (dsdo) plus documents attached to the item (dsdoc). Which link type your data model uses (`PLMDocConnection` or `Reference Document`) shows up in the trace.
+- Labels: platforms autoname items (`prd-…`). The widget shows the part number if the mask returns one. Otherwise it uses the title, splitting a leading code (`BRK-042 Mounting bracket`) into label and subtitle.
 - Creating a CA needs a role with Change Action authoring. Use a **test** environment, not production.
 
 ---
@@ -117,8 +122,7 @@ Targets: Revise → `NewVersion`, New P/N → `NewBranch` (+ `duplicationString`
 
 ```
 npm install            # only for tests/build (jsdom, esbuild)
-node --test test/engine.test.js
-node test/ui.smoke.js
+npm test               # engine, seeder end-to-end (mock platform), UI smoke
 node tools/build.mjs   # dist/
 ```
 
