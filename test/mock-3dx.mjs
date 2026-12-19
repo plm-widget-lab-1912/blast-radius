@@ -22,6 +22,7 @@ export function startMock({ users, tenant = 'R1000000000001', options = {} } = {
     approveCompletes: true,    // approving moves In Approval -> Complete directly
     apiAnswers401: false,      // API calls get 401 instead of a redirect to 3DPassport
     loginFailHtml: false,      // a refused login returns the HTML login page (cloud behaviour)
+    requireTenantParam: false, // cloud 3DSpace: requests without a session need ?tenant=<id>
     ...options
   };
   const db = { items: new Map(), inst: new Map(), cas: new Map(), docs: new Map(), cc: new Set(), usedPn: new Set(), writes: 0, calls: [] };
@@ -106,6 +107,9 @@ export function startMock({ users, tenant = 'R1000000000001', options = {} } = {
     const name = app.toUpperCase() + 'SESSION';
     const sid = cookies(req)[name];
     if (sid && sessions.has(sid)) return sessions.get(sid);
+    if (opts.requireTenantParam && app === 'space' && url.searchParams.get('tenant') !== tenant) {
+      err(res, 401, `tenant '${tenant.toLowerCase()}' does not exist`); return null;
+    }
     const st = url.searchParams.get('ticket');
     if (st && tickets.has(st)) {
       const login = tickets.get(st); tickets.delete(st);

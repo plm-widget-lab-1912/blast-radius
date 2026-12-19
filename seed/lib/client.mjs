@@ -53,6 +53,20 @@ export class CookieJar {
 }
 
 // ---------------------------------------------------------------- http
+// --debug prints every hop: method, URL (tickets and tokens redacted), status,
+// cookie names (never values) and the start of any error body.
+let trace = null;
+export function setDebug(fn) { trace = fn; }
+const SECRET_PARAMS = /([?&](?:ticket|lt|tgt|password|code|state|ENO_CSRF_TOKEN)=)[^&#]*/gi;
+const redactUrl = (u) => String(u).replace(SECRET_PARAMS, '$1REDACTED');
+const redactText = (t) => String(t).replace(/\b(LT|ST|TGT|TT|PGT)-[\w.-]+/g, '$1-REDACTED').replace(/("(?:value|lt|password|access_token)"\s*:\s*")[^"]*/gi, '$1REDACTED');
+
+// Cloud 3DSpace needs the tenant id on requests that don't have a session yet.
+export function withTenant(url, tenant) {
+  if (!tenant || /[?&]tenant=/i.test(url)) return url;
+  return url + (url.includes('?') ? '&' : '?') + 'tenant=' + encodeURIComponent(tenant);
+}
+
 export async function http(jar, url, opts = {}) {
   let method = opts.method || 'GET';
   const headers = { ...(opts.headers || {}) };
@@ -74,6 +88,10 @@ export async function http(jar, url, opts = {}) {
     }
     jar.absorb(current, res);
     const loc = res.headers.get('location');
+    if (trace) {
+      const names = (typeof res.headers.getSetCookie === 'function' ? res.headers.getSetCookie() : []).map((c) => c.split('=')[0]);
+      trace(`${method} ${redactUrl(current)} -> ${res.status}${loc ? ` -> ${redactUrl(new URL(loc, current))}` : ''}${names.length ? ` [sets ${names.join(', ')}]` : ''}`);
+    }
     if (res.status >= 300 && res.status < 400 && loc) {
       const next = new URL(loc, current).toString();
       // Browsers turn a redirected POST into a GET; servers expect the same.
@@ -84,6 +102,7 @@ export async function http(jar, url, opts = {}) {
       continue;
     }
     const text = await res.text();
+    if (trace && res.status >= 400) trace(`   body: ${redactText(text.replace(/\s+/g, ' ').slice(0, 300))}`);
     let data = null;
     if (text) { try { data = JSON.parse(text); } catch { data = null; } }
     return { status: res.status, ok: res.ok, url: current, data, text };
@@ -179,8 +198,9 @@ export async function discoverSpace(jar, compassUrl, tenant) {
 const RANK = (role) => /Leader|Owner|Admin/i.test(role) ? 0 : /Author|Creator|Editor|Contributor/i.test(role) ? 1 : 2;
 
 export class SpaceClient {
-  constructor({ jar, spaceUrl, passportUrl, label, log }) {
+  constructor({ jar, spaceUrl, passportUrl, tenant, label, log }) {
     this.jar = jar;
+    this.tenant = tenant || null;
     this.passport = passportUrl ? passportUrl.replace(/\/+$/, '') : null;
     this.space = spaceUrl.replace(/\/+$/, '');
     this.label = label;
@@ -221,7 +241,7 @@ export class SpaceClient {
   }
 
   async _csrf() {
-    const target = `${this.space}/resources/v1/application/CSRF`;
+    const target = withTenant(`${this.space}/resources/v1/application/CSRF`, this.tenant);
     let r = await http(this.jar, target, { headers: { Accept: 'application/json' } });
     // Some servers answer API calls with 401 instead of redirecting to 3DPassport:
     // ask 3DPassport for a service ticket explicitly, then try again.
@@ -240,7 +260,7 @@ export class SpaceClient {
     if (this.context && !opts.noContext) headers.SecurityContext = this.context;
     if (method !== 'GET' && this.csrf) headers.ENO_CSRF_TOKEN = this.csrf;
     this.calls++;
-    const r = await http(this.jar, this.space + path, { method, headers, json: body });
+    const r = await http(this.jar, withTenant(this.space + path, this.tenant), { method, headers, json: body });
     if (!r.ok) {
       const msg = errorText(r);
       if (!opts.retried && method !== 'GET' && (r.status === 403 || /csrf/i.test(msg))) {

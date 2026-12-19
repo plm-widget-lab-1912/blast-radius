@@ -14,7 +14,7 @@ import { parseArgs } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import {
   CookieJar, SpaceClient, SeedError, passwordLogin, batchLogin,
-  cloudUrls, discoverPassport, discoverSpace, http
+  cloudUrls, discoverPassport, discoverSpace, http, setDebug
 } from './lib/client.mjs';
 import { buildDataset, DEFAULT_CA_OWNERS } from './lib/dataset.mjs';
 import { Seeder, StateFile, autoTag } from './lib/seeder.mjs';
@@ -42,6 +42,7 @@ Usage: node seed/seed.mjs --config <file> [options]
       --reset-demo-cas       reuse mode: cancel other open Change Actions on the set's
                              items (e.g. ones made with the widget in earlier demos)
       --dry-run              Sign in, check roles and print the plan; write nothing
+      --debug                Print every HTTP hop (tickets, tokens and passwords redacted)
   -h, --help
 
 Passwords are never read from the config file: set the environment variable named
@@ -169,7 +170,7 @@ export async function connectAll(cfg, log, { prompt = secret } = {}) {
       }
       log.info(`3DSpace: ${spaceUrl}`);
     }
-    const client = new SpaceClient({ jar, spaceUrl, passportUrl, label: `${key} (${u.username})` });
+    const client = new SpaceClient({ jar, spaceUrl, passportUrl, tenant: p.tenant || (cloud && cloud.tenant), label: `${key} (${u.username})` });
     await client.connect({ collabSpace: u.collabSpace, organization: u.organization, securityContext: u.securityContext });
     clients[key] = client;
     log.ok(`${key}: ${client.displayName} (${client.login}) as ${client.context.replace('ctx::', '')}`);
@@ -185,10 +186,11 @@ export async function main(argv = process.argv.slice(2), log = consoleLog, hooks
       'ca-owner': { type: 'string', multiple: true }, 'data-owner': { type: 'string' }, reviewer: { type: 'string' },
       'max-instances': { type: 'string' }, 'no-docs': { type: 'boolean' }, 'no-change-control': { type: 'boolean' },
       'no-wait': { type: 'boolean' }, 'reset-demo-cas': { type: 'boolean' }, 'dry-run': { type: 'boolean' },
-      'state-dir': { type: 'string' }, 'out-dir': { type: 'string' }, help: { type: 'boolean', short: 'h' }
+      'state-dir': { type: 'string' }, 'out-dir': { type: 'string' }, debug: { type: 'boolean' }, help: { type: 'boolean', short: 'h' }
     }
   });
   if (values.help) { console.log(HELP); return null; }
+  setDebug(values.debug ? (line) => (log.print || console.log)(`    ${dim(line)}`) : null);
 
   const cfg = loadConfig(values.config);
   const opt = cfg.options;

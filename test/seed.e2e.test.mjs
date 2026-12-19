@@ -306,6 +306,26 @@ test('3DSpace that answers 401 instead of redirecting still gets a session', asy
   } finally { await mock.close(); }
 });
 
+test('cloud 3DSpace that needs ?tenant= on session setup', async () => {
+  const mock = await startMock({ users: USERS, options: { requireTenantParam: true } });
+  try {
+    await assert.rejects(run(mock, ['--dry-run']), /tenant 'r1000000000001' does not exist/);
+    const lines = [];
+    const { report } = await run(mock, ['--mode', 'fresh', '--tag', 'C1', '--no-docs', '--max-instances', '1'], {
+      platform: { passportUrl: mock.passportUrl, spaceUrl: mock.spaceUrl, tenant: mock.tenant }
+    });
+    assert.deepEqual(report.fallbacks, []);
+    // --debug traces hops without leaking secrets
+    const dir = tmp();
+    const cfg = writeConfig(dir, mock, { platform: { passportUrl: mock.passportUrl, spaceUrl: mock.spaceUrl, tenant: mock.tenant } });
+    await main(['--config', cfg, '--state-dir', path.join(dir, 's'), '--out-dir', dir, '--dry-run', '--debug'], { ...quiet, print: (l) => lines.push(l) }, { prompt: noPrompt });
+    const all = lines.join('\n');
+    assert.match(all, /POST .*\/passport\/login -> 200 \[sets CASTGC\]/);
+    assert.match(all, /ticket=REDACTED/);
+    assert.doesNotMatch(all, /pw-keman|ST-[0-9A-F]{6}|TGT-[0-9A-F]{6}|CSRF-[0-9A-F]{6}/);
+  } finally { await mock.close(); }
+});
+
 test('where-used index lag: the seeder waits, or says so when it gives up', async () => {
   const mock = await startMock({ users: USERS, options: { indexLagMs: 700 } });
   try {
