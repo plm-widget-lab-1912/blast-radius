@@ -1,0 +1,132 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd">
+<!--
+    Lesson 1: preferences, the settings a user changes on the tile.
+
+    NEW in this lesson
+      (1) <widget:preferences>: declare settings once; the dashboard builds the settings panel.
+      (2) widget.getValue(name) / widget.setValue(name, value): read and save them.
+      (3) The tile tells you when settings change (endEdit), so you redraw.
+
+    Everything else is Lesson 0.
+-->
+<html xmlns="http://www.w3.org/1999/xhtml" xmlns:widget="http://www.netvibes.com/ns/">
+    <head>
+        <title>Lesson 1: Preferences</title>
+        <meta http-equiv="Content-Type" content="text/html; charset=utf-8" />
+        <meta name="author" content="Widget Lab" />
+        <meta name="description" content="Settings on a widget tile: declare, read, save." />
+        <meta name="apiVersion" content="1.3" />
+
+        <!-- (1) One line per setting. type decides the control the dashboard shows:
+                 text = text box, list = drop-down, boolean = check box,
+                 range = slider, hidden = not shown (your own storage). -->
+        <widget:preferences>
+            <widget:preference name="greeting" type="text" label="Greeting" defaultValue="Hello" />
+            <widget:preference name="accent" type="list" label="Accent colour" defaultValue="blue">
+                <widget:option value="blue" label="Blue" />
+                <widget:option value="green" label="Green" />
+                <widget:option value="orange" label="Orange" />
+            </widget:preference>
+            <widget:preference name="showTime" type="boolean" label="Show the time" defaultValue="true" />
+            <widget:preference name="textSize" type="range" label="Text size" defaultValue="14" min="10" max="24" step="1" />
+            <widget:preference name="clicks" type="hidden" defaultValue="0" />
+        </widget:preferences>
+
+        <style type="text/css">
+            .l1 { font-family: Arial, sans-serif; color: #24313a; padding: 12px; }
+            .l1 h3 { margin: 0 0 10px; }
+            .l1 table { border-collapse: collapse; margin: 10px 0; font-size: 13px; }
+            .l1 th, .l1 td { text-align: left; padding: 3px 12px 3px 0; }
+            .l1 th { color: #6b7880; font-weight: normal; }
+            .l1 code { background: #f1f4f6; padding: 0 4px; }
+            .l1 button { font-size: 13px; padding: 4px 10px; cursor: pointer; }
+            .l1 .note { color: #6b7880; font-size: 12px; margin-top: 10px; }
+        </style>
+
+        <script type="text/javascript">
+        //<![CDATA[
+        (function () {
+            'use strict';
+
+            var inDashboard = typeof widget !== 'undefined' && widget && typeof widget.addEvent === 'function';
+
+            // Outside the dashboard there is no settings panel and no widget.getValue,
+            // so the fake reads the defaults from the same <widget:preference> tags
+            // and saves values in the browser (localStorage).
+            function defaultsFromTags() {
+                var out = {}, tags = document.getElementsByTagName('widget:preference');
+                for (var i = 0; i < tags.length; i++) out[tags[i].getAttribute('name')] = tags[i].getAttribute('defaultvalue') || tags[i].getAttribute('defaultValue') || '';
+                return out;
+            }
+            var w = inDashboard ? widget : {
+                body: null,
+                setTitle: function (t) { document.title = t; },
+                getValue: function (name) {
+                    var v = null;
+                    try { v = window.localStorage.getItem('lesson1:' + name); } catch (e) { v = null; }
+                    return v !== null ? v : defaultsFromTags()[name];
+                },
+                setValue: function (name, value) {
+                    try { window.localStorage.setItem('lesson1:' + name, String(value)); } catch (e) { /* storage blocked */ }
+                },
+                addEvent: function (name, fn) {
+                    if (name !== 'onLoad') return;
+                    document.addEventListener('DOMContentLoaded', function () { w.body = document.getElementById('root'); fn(); });
+                }
+            };
+
+            var COLOURS = { blue: '#1f6feb', green: '#1d7a3a', orange: '#c4561a' };
+            var events = [];
+
+            function esc(s) {
+                return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+            }
+
+            function render() {
+                // (2) Every value comes back as a STRING: "true", "14", "0".
+                //     Convert it yourself.
+                var greeting = w.getValue('greeting');
+                var accent = w.getValue('accent');
+                var showTime = w.getValue('showTime') === 'true';
+                var size = parseInt(w.getValue('textSize'), 10) || 14;
+                var clicks = parseInt(w.getValue('clicks'), 10) || 0;
+
+                var html = '<div class="l1" style="font-size:' + size + 'px">' +
+                    '<h3 style="color:' + (COLOURS[accent] || '#24313a') + '">' + esc(greeting) + ', widget</h3>' +
+                    (showTime ? '<div>It is ' + new Date().toLocaleTimeString() + '.</div>' : '') +
+                    '<table><tr><th>Preference</th><th>Raw value (a string)</th></tr>';
+                var names = ['greeting', 'accent', 'showTime', 'textSize', 'clicks'];
+                for (var i = 0; i < names.length; i++) {
+                    html += '<tr><td><code>' + names[i] + '</code></td><td><code>' + esc(JSON.stringify(w.getValue(names[i]))) + '</code></td></tr>';
+                }
+                html += '</table>' +
+                    '<button type="button" id="l1-click">Count a click (' + clicks + ')</button>' +
+                    '<div class="note">The click count is a hidden preference: it survives a reload. ' +
+                    (inDashboard ? 'Change the others in the tile\'s settings panel.' : 'In a browser there is no settings panel; open this in Run Your App.') +
+                    '</div>' +
+                    '<div class="note">Events: ' + events.join(', ') + '</div></div>';
+                w.body.innerHTML = html;
+
+                // (2) Saving: setValue stores it with the tile, for this user.
+                w.body.querySelector('#l1-click').onclick = function () {
+                    w.setValue('clicks', String(clicks + 1));
+                    render();
+                };
+            }
+
+            function note(name) { events.push(name); render(); }
+
+            w.addEvent('onLoad', function () { w.setTitle('Lesson 1: Preferences'); note('onLoad'); });
+            // (3) endEdit: the user closed the settings panel. onRefresh: the Refresh menu item.
+            //     Redraw on both, because the values may have changed.
+            w.addEvent('endEdit', function () { note('endEdit'); });
+            w.addEvent('onRefresh', function () { note('onRefresh'); });
+        })();
+        //]]>
+        </script>
+    </head>
+    <body>
+        <div id="root"><p>Loading...</p></div>
+    </body>
+</html>

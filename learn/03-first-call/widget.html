@@ -1,0 +1,173 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd">
+<!--
+    Lesson 3: the first REST call.
+
+    NEW in this lesson
+      (1) DS/WAFData.authenticatedRequest: an HTTP call that carries your login.
+          A plain fetch() from the widget would be refused: wrong origin, no session.
+      (2) The security context: the role + organisation + collaborative space you act in.
+          3DSpace wants it on most calls, as a header named SecurityContext.
+      (3) A real web service: search engineering items (dseng).
+
+    Lesson 2 gave us the 3DSpace address. Every URL here = that address + a path.
+-->
+<html xmlns="http://www.w3.org/1999/xhtml" xmlns:widget="http://www.netvibes.com/ns/">
+    <head>
+        <title>Lesson 3: First REST call</title>
+        <meta http-equiv="Content-Type" content="text/html; charset=utf-8" />
+        <meta name="author" content="Widget Lab" />
+        <meta name="description" content="WAFData, security context and an item search." />
+        <meta name="apiVersion" content="1.3" />
+
+        <widget:preferences>
+            <!-- Lesson 1 again: the chosen security context is remembered with the tile. -->
+            <widget:preference name="securityContext" type="hidden" defaultValue="" />
+        </widget:preferences>
+
+        <style type="text/css">
+            .l3 { font: 13px Arial, sans-serif; color: #24313a; padding: 12px; }
+            .l3 h3 { margin: 0 0 10px; font-size: 16px; }
+            .l3 label { color: #6b7880; margin-right: 6px; }
+            .l3 select, .l3 input { font-size: 13px; padding: 3px; }
+            .l3 input { width: 220px; }
+            .l3 .row { margin-bottom: 8px; }
+            .l3 table { border-collapse: collapse; margin-top: 8px; width: 100%; }
+            .l3 th, .l3 td { text-align: left; padding: 4px 8px 4px 0; border-bottom: 1px solid #e3e8eb; }
+            .l3 th { color: #6b7880; font-weight: normal; }
+            .l3 .call { font-family: Consolas, monospace; font-size: 12px; background: #f1f4f6; padding: 6px; margin-top: 10px; white-space: pre-wrap; word-break: break-all; }
+            .l3 .err { color: #a12020; }
+        </style>
+
+        <script type="text/javascript">
+        //<![CDATA[
+        (function () {
+            'use strict';
+
+            var inDashboard = typeof widget !== 'undefined' && widget && typeof widget.addEvent === 'function';
+            var w = inDashboard ? widget : {
+                body: null,
+                getValue: function () { return null; },
+                setValue: function () {},
+                setTitle: function (t) { document.title = t; },
+                addEvent: function (name, fn) {
+                    if (name !== 'onLoad') return;
+                    document.addEventListener('DOMContentLoaded', function () { w.body = document.getElementById('root'); fn(); });
+                }
+            };
+
+            var ENG = '/resources/v1/modeler/dseng/dseng:EngItem';
+            var space = null, context = null, WAF = null;
+
+            function esc(s) {
+                return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+            }
+            function $(sel) { return w.body.querySelector(sel); }
+
+            // (1) One function for every call. WAFData does the login part; we add the
+            //     headers 3DSpace wants and turn the callbacks into a Promise.
+            function call(method, path, useContext) {
+                var headers = { Accept: 'application/json' };
+                if (useContext && context) headers.SecurityContext = context;   // (2)
+                $('#l3-call').textContent = method + ' ' + space + path + '\n' + JSON.stringify(headers, null, 1);
+                return new Promise(function (resolve, reject) {
+                    WAF.authenticatedRequest(space + path, {
+                        method: method,
+                        headers: headers,
+                        type: 'json',
+                        onComplete: function (body) { resolve(body); },
+                        onFailure: function (err, body) {
+                            var detail = body && (body.message || body.errorMessage || body.error) || err;
+                            reject(new Error(String(detail)));
+                        }
+                    });
+                });
+            }
+
+            // (2) The person service lists every collaborative space you belong to and your
+            //     roles in each. A security context is written ctx::<role>.<organisation>.<space>.
+            function loadContexts() {
+                return call('GET', '/resources/modeler/pno/person?current=true&select=collabspaces', false).then(function (p) {
+                    var list = [];
+                    var spaces = (p && p.collabspaces) || [];
+                    for (var i = 0; i < spaces.length; i++) {
+                        var couples = spaces[i].couples || [];
+                        for (var j = 0; j < couples.length; j++) {
+                            var c = couples[j];
+                            if (!c.role || !c.organization) continue;
+                            list.push({
+                                value: 'ctx::' + c.role.name + '.' + c.organization.name + '.' + spaces[i].name,
+                                label: (c.role.nls || c.role.name) + ' in ' + (spaces[i].title || spaces[i].name)
+                            });
+                        }
+                    }
+                    return list;
+                });
+            }
+
+            // (3) Search: GET .../dseng:EngItem/search?$searchStr=...  The mask decides which
+            //     attributes come back; "Details" adds state, revision, owner.
+            function search(text) {
+                $('#l3-results').innerHTML = 'Searching...';
+                var path = ENG + '/search?$searchStr=' + encodeURIComponent(text) + '&$top=20&$mask=dsmveng:EngItemMask.Details';
+                call('GET', path, true).then(function (body) {
+                    var items = (body && body.member) || [];
+                    if (!items.length) { $('#l3-results').innerHTML = 'No items found.'; return; }
+                    var html = '<table><tr><th>Title</th><th>Name</th><th>Rev</th><th>State</th><th>Id</th></tr>';
+                    for (var i = 0; i < items.length; i++) {
+                        var m = items[i];
+                        html += '<tr><td>' + esc(m.title) + '</td><td>' + esc(m.name) + '</td><td>' + esc(m.revision) +
+                            '</td><td>' + esc(m.state) + '</td><td>' + esc(m.id) + '</td></tr>';
+                    }
+                    $('#l3-results').innerHTML = html + '</table>' + (body.totalItems ? '<div>' + body.totalItems + ' found in total.</div>' : '');
+                }, function (e) {
+                    $('#l3-results').innerHTML = '<span class="err">' + esc(e.message) + '</span>';
+                });
+            }
+
+            function start() {
+                w.setTitle('Lesson 3: First REST call');
+                if (typeof window.require !== 'function') {
+                    w.body.innerHTML = '<div class="l3 err">This lesson calls 3DSpace, so it needs 3DDashboard. Open it in a Run Your App tile.</div>';
+                    return;
+                }
+                w.body.innerHTML = '<div class="l3"><h3>First REST call</h3>' +
+                    '<div class="row"><label>Security context</label><select id="l3-ctx"><option>Loading...</option></select></div>' +
+                    '<div class="row"><label>Search items</label><input id="l3-q" type="text" value="BRK-042" /> <button type="button" id="l3-go">Search</button></div>' +
+                    '<div id="l3-results"></div><div class="call" id="l3-call"></div></div>';
+
+                window.require(['DS/WAFData/WAFData', 'DS/PlatformAPI/PlatformAPI', 'DS/i3DXCompassServices/i3DXCompassServices'], function (WAFData, PlatformAPI, Compass) {
+                    WAF = WAFData;
+                    Compass.getServiceUrl({
+                        serviceName: '3DSpace',
+                        platformId: w.getValue('x3dPlatformId') || PlatformAPI.getTenant(),
+                        onComplete: function (r) {
+                            space = String(typeof r === 'string' ? r : (r && r.length ? r[0].url : r.url)).replace(/\/+$/, '');
+                            loadContexts().then(function (list) {
+                                var saved = w.getValue('securityContext');
+                                var html = '';
+                                for (var i = 0; i < list.length; i++) html += '<option value="' + esc(list[i].value) + '">' + esc(list[i].label) + '</option>';
+                                $('#l3-ctx').innerHTML = html;
+                                for (i = 0; i < list.length; i++) if (list[i].value === saved) $('#l3-ctx').value = saved;
+                                context = $('#l3-ctx').value;
+                                $('#l3-ctx').onchange = function () { context = this.value; w.setValue('securityContext', context); };
+                                $('#l3-go').onclick = function () { search($('#l3-q').value); };
+                                $('#l3-q').onkeydown = function (e) { if (e.keyCode === 13) search(this.value); };
+                            }, function (e) {
+                                $('#l3-results').innerHTML = '<span class="err">' + esc(e.message) + '</span>';
+                            });
+                        },
+                        onFailure: function (e) { $('#l3-results').innerHTML = '<span class="err">No 3DSpace: ' + esc(e) + '</span>'; }
+                    });
+                });
+            }
+
+            w.addEvent('onLoad', start);
+        })();
+        //]]>
+        </script>
+    </head>
+    <body>
+        <div id="root"><p>Loading...</p></div>
+    </body>
+</html>

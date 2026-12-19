@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd">
+<!--
+    Lesson 8: adapters. One engine, live or demo data.
+
+    NEW in this lesson
+      (1) engine.js no longer calls 3DSpace. It is handed a "source" with five functions.
+      (2) live.js: those five functions over 3DSpace (code from Lessons 3, 5, 6).
+      (3) demo.js: the same five functions over a small made-up product.
+      (4) app.js: a switch picks the source; the choice is a preference.
+
+    Open it in a plain browser: it runs on the demo source. No platform needed.
+-->
+<html xmlns="http://www.w3.org/1999/xhtml" xmlns:widget="http://www.netvibes.com/ns/">
+    <head>
+        <title>Lesson 8: Adapters</title>
+        <meta http-equiv="Content-Type" content="text/html; charset=utf-8" />
+        <meta name="author" content="Widget Lab" />
+        <meta name="description" content="The same engine on 3DSpace or on demo data." />
+        <meta name="apiVersion" content="1.3" />
+
+        <widget:preferences>
+            <widget:preference name="dataSource" type="list" label="Data source" defaultValue="auto">
+                <widget:option value="auto" label="Automatic (3DSpace if available)" />
+                <widget:option value="live" label="3DSpace" />
+                <widget:option value="demo" label="Demo data" />
+            </widget:preference>
+            <widget:preference name="securityContext" type="hidden" defaultValue="" />
+            <widget:preference name="maxDepth" type="range" label="Levels to walk up" defaultValue="6" min="1" max="10" step="1" />
+            <widget:preference name="caScan" type="text" label="Newest Change Actions to check" defaultValue="50" />
+        </widget:preferences>
+
+        <script type="text/javascript">
+        //<![CDATA[
+        (function () {
+            'use strict';
+            var FILES = ['../../vendor/vue.global.prod.js', '../lib/dx.js', 'engine.js', 'live.js', 'demo.js', 'app.js'];
+            var CSS = '../lib/lesson.css';
+            var w = (typeof widget !== 'undefined' && widget && typeof widget.addEvent === 'function') ? widget : null;
+            var base = ((w && w.uwaUrl) || window.location.href).replace(/[?#].*$/, '').replace(/[^\/]*$/, '');
+
+            function boot() {
+                var link = document.createElement('link');
+                link.rel = 'stylesheet';
+                link.href = base + CSS;
+                document.getElementsByTagName('head')[0].appendChild(link);
+                (function next(i) {
+                    if (i >= FILES.length) return window.DX.start(window.Lesson8);
+                    var s = document.createElement('script');
+                    s.src = base + FILES[i] + '?v=1';
+                    s.onload = function () { next(i + 1); };
+                    s.onerror = function () { ((w && w.body) || document.body).innerHTML = 'Cannot load ' + base + FILES[i]; };
+                    document.getElementsByTagName('head')[0].appendChild(s);
+                })(0);
+            }
+
+            if (w) w.addEvent('onLoad', boot);
+            else if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
+            else boot();
+        })();
+        //]]>
+        </script>
+    </head>
+    <body>
+        <div id="root"><p>Loading...</p></div>
+    </body>
+</html>

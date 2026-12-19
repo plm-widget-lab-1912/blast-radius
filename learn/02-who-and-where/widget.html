@@ -1,0 +1,124 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd">
+<!--
+    Lesson 2: who and where. The platform's own modules.
+
+    NEW in this lesson
+      (1) require([...], fn): the AMD loader that hands you Dassault's modules (DS/...).
+      (2) DS/PlatformAPI: who is logged in, which tenant this is.
+      (3) DS/i3DXCompassServices: the address of each service (3DSpace, 3DSwym...).
+          Never type a 3DSpace URL into a widget: ask for it, so the same file works
+          on every tenant, cloud or on-premise.
+
+    These modules exist only inside 3DDashboard. In a browser the lesson says so.
+-->
+<html xmlns="http://www.w3.org/1999/xhtml" xmlns:widget="http://www.netvibes.com/ns/">
+    <head>
+        <title>Lesson 2: Who and where</title>
+        <meta http-equiv="Content-Type" content="text/html; charset=utf-8" />
+        <meta name="author" content="Widget Lab" />
+        <meta name="description" content="PlatformAPI and i3DXCompassServices: the user and the service addresses." />
+        <meta name="apiVersion" content="1.3" />
+
+        <style type="text/css">
+            .l2 { font: 13px Arial, sans-serif; color: #24313a; padding: 12px; }
+            .l2 h3 { margin: 0 0 10px; font-size: 16px; }
+            .l2 h4 { margin: 14px 0 4px; font-size: 13px; color: #6b7880; }
+            .l2 table { border-collapse: collapse; }
+            .l2 td { padding: 3px 12px 3px 0; vertical-align: top; word-break: break-all; }
+            .l2 td:first-child { color: #6b7880; white-space: nowrap; word-break: normal; }
+            .l2 .err { color: #a12020; }
+        </style>
+
+        <script type="text/javascript">
+        //<![CDATA[
+        (function () {
+            'use strict';
+
+            var inDashboard = typeof widget !== 'undefined' && widget && typeof widget.addEvent === 'function';
+            var w = inDashboard ? widget : {
+                body: null,
+                getValue: function () { return null; },
+                setTitle: function (t) { document.title = t; },
+                addEvent: function (name, fn) {
+                    if (name !== 'onLoad') return;
+                    document.addEventListener('DOMContentLoaded', function () { w.body = document.getElementById('root'); fn(); });
+                }
+            };
+
+            function esc(s) {
+                return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+            }
+            function rows(obj) {
+                var html = '<table>';
+                for (var k in obj) if (obj.hasOwnProperty(k)) html += '<tr><td>' + esc(k) + '</td><td>' + esc(obj[k]) + '</td></tr>';
+                return html + '</table>';
+            }
+
+            function show(user, platformId, space, services) {
+                var html = '<div class="l2"><h3>Who and where</h3>' +
+                    '<h4>DS/PlatformAPI.getUser()</h4>' + rows({
+                        login: user.login, name: (user.firstName || '') + ' ' + (user.lastName || ''), email: user.email
+                    }) +
+                    '<h4>Tenant (platform id)</h4>' + rows({ platformId: platformId }) +
+                    '<h4>i3DXCompassServices.getServiceUrl(\'3DSpace\')</h4>' + rows({ '3DSpace': space });
+                if (services) {
+                    // getPlatformServices answers one object per platform; each key that
+                    // holds an https address is a service.
+                    var list = {};
+                    for (var k in services) if (services.hasOwnProperty(k) && /^https?:/.test(String(services[k]))) list[k] = services[k];
+                    html += '<h4>All services on this platform (getPlatformServices)</h4>' + rows(list);
+                }
+                w.body.innerHTML = html + '</div>';
+            }
+
+            function start() {
+                w.setTitle('Lesson 2: Who and where');
+                // (1) The AMD loader is a global called require. No loader = not in a dashboard.
+                if (typeof window.require !== 'function' || typeof window.define !== 'function') {
+                    w.body.innerHTML = '<div class="l2"><h3>Who and where</h3><p class="err">The DS modules exist only inside 3DDashboard. ' +
+                        'Open this lesson in a Run Your App tile.</p></div>';
+                    return;
+                }
+                w.body.innerHTML = '<div class="l2">Asking the platform...</div>';
+
+                // (1) Ask for modules by name; the loader calls you back with them, in the same order.
+                window.require(['DS/PlatformAPI/PlatformAPI', 'DS/i3DXCompassServices/i3DXCompassServices'], function (PlatformAPI, Compass) {
+                    // (2) Synchronous: the user is already known to the dashboard.
+                    var user = PlatformAPI.getUser() || {};
+                    // The tile also knows its tenant; PlatformAPI.getTenant() is the fallback.
+                    var platformId = w.getValue('x3dPlatformId') || PlatformAPI.getTenant();
+
+                    // (3) Asynchronous: the answer comes in onComplete. Depending on the release it
+                    //     is a string, an array of {platformId, url} or an object, so handle all three.
+                    Compass.getServiceUrl({
+                        serviceName: '3DSpace',
+                        platformId: platformId,
+                        onComplete: function (r) {
+                            var space = typeof r === 'string' ? r : (r && r.length ? r[0].url : (r && r.url));
+                            Compass.getPlatformServices({
+                                onComplete: function (all) {
+                                    var mine = null;
+                                    for (var i = 0; all && i < all.length; i++) if (all[i].platformId === platformId) mine = all[i];
+                                    show(user, platformId, space, mine);
+                                },
+                                onFailure: function () { show(user, platformId, space, null); }
+                            });
+                        },
+                        onFailure: function (e) {
+                            w.body.innerHTML = '<div class="l2 err">No 3DSpace address: ' + esc(e) + '</div>';
+                        }
+                    });
+                });
+            }
+
+            w.addEvent('onLoad', start);
+            w.addEvent('onRefresh', start);
+        })();
+        //]]>
+        </script>
+    </head>
+    <body>
+        <div id="root"><p>Loading...</p></div>
+    </body>
+</html>

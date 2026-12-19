@@ -1,0 +1,24 @@
+/* Shared look for Lessons 5 to 9. Every class starts with lx- so it can't clash with the dashboard's CSS. */
+.lx { font: 13px Arial, sans-serif; color: #24313a; padding: 12px; }
+.lx h3 { margin: 0 0 10px; font-size: 16px; }
+.lx h4 { margin: 14px 0 6px; font-size: 13px; color: #6b7880; font-weight: normal; }
+.lx-err { color: #a12020; }
+.lx-muted { color: #6b7880; }
+.lx-row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-bottom: 8px; }
+.lx input[type=text], .lx select { font-size: 13px; padding: 4px; }
+.lx input[type=text] { width: 200px; }
+.lx button { font-size: 13px; padding: 4px 10px; cursor: pointer; }
+.lx-drop { border: 2px dashed #9aa8b1; border-radius: 8px; padding: 10px; color: #6b7880; text-align: center; margin-bottom: 8px; }
+.lx-drop.lx-over { border-color: #1f6feb; background: #eef4ff; color: #1f6feb; }
+.lx-results { margin: 6px 0; }
+.lx-hit { padding: 4px 6px; border-bottom: 1px solid #e3e8eb; cursor: pointer; }
+.lx-hit:hover { background: #f1f4f6; }
+.lx-tree { list-style: none; padding-left: 18px; margin: 0; border-left: 1px dotted #c9d3d9; }
+.lx-tree.lx-root { padding-left: 0; border-left: 0; }
+.lx-node { padding: 2px 0; }
+.lx-tag { display: inline-block; font-size: 11px; padding: 0 5px; border-radius: 8px; background: #e3e8eb; color: #3d4b55; margin-left: 4px; }
+.lx-tag.lx-top { background: #dbeafe; color: #1e40af; }
+.lx-tag.lx-ca { background: #fde2e2; color: #a12020; }
+.lx-sum { display: flex; gap: 16px; margin: 8px 0; }
+.lx-sum b { font-size: 18px; display: block; }
+.lx-log { font: 11px Consolas, monospace; background: #f1f4f6; padding: 6px; max-height: 140px; overflow: auto; white-space: pre; margin-top: 10px; }

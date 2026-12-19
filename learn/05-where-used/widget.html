@@ -1,0 +1,188 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd">
+<!--
+    Lesson 5: where-used, the heart of impact analysis.
+
+    NEW in this lesson
+      (1) A second file. Lessons 0 to 4 now live in ../lib/dx.js; this page loads it
+          the way Blast Radius loads its src/ files (the address comes from widget.uwaUrl).
+      (2) The CSRF token: POST calls need it, even this one, which only reads.
+      (3) parentsOf(id): POST .../dseng:EngItem/locate answers the instances of the item,
+          and each instance names its parent.
+      (4) walk(id): ask for parents, then their parents, level by level, until nothing is
+          above. What has no parent is a top-level product.
+-->
+<html xmlns="http://www.w3.org/1999/xhtml" xmlns:widget="http://www.netvibes.com/ns/">
+    <head>
+        <title>Lesson 5: Where-used</title>
+        <meta http-equiv="Content-Type" content="text/html; charset=utf-8" />
+        <meta name="author" content="Widget Lab" />
+        <meta name="description" content="Walk the where-used graph up to the top-level products." />
+        <meta name="apiVersion" content="1.3" />
+
+        <widget:preferences>
+            <widget:preference name="securityContext" type="hidden" defaultValue="" />
+            <widget:preference name="maxDepth" type="range" label="Levels to walk up" defaultValue="6" min="1" max="10" step="1" />
+        </widget:preferences>
+
+        <script type="text/javascript">
+        //<![CDATA[
+        (function () {
+            'use strict';
+
+            // ---------------------------------------------------------- (1) Load the shared files
+            var FILES = ['../lib/dx.js'];
+            var CSS = '../lib/lesson.css';
+            var w = (typeof widget !== 'undefined' && widget && typeof widget.addEvent === 'function') ? widget : null;
+            var base = ((w && w.uwaUrl) || window.location.href).replace(/[?#].*$/, '').replace(/[^\/]*$/, '');
+
+            function boot() {
+                var link = document.createElement('link');
+                link.rel = 'stylesheet';
+                link.href = base + CSS;
+                document.getElementsByTagName('head')[0].appendChild(link);
+                (function next(i) {
+                    if (i >= FILES.length) return window.DX.start(main);
+                    var s = document.createElement('script');
+                    s.src = base + FILES[i] + '?v=1';
+                    s.onload = function () { next(i + 1); };
+                    s.onerror = function () { ((w && w.body) || document.body).innerHTML = 'Cannot load ' + base + FILES[i]; };
+                    document.getElementsByTagName('head')[0].appendChild(s);
+                })(0);
+            }
+
+            // ---------------------------------------------------------- (3) One level up
+            function parentsOf(id) {
+                return DX.space().then(function (space) {
+                    // (2) A POST: DX.call fetches a CSRF token first and sends it as ENO_CSRF_TOKEN.
+                    return DX.call('POST', DX.ENG + '/locate', {
+                        referencedObjects: [{ source: space, type: 'dseng:EngItem', identifier: id, relativePath: DX.ENG + '/' + id }]
+                    });
+                }).then(function (body) {
+                    // Answer: one member per item asked, each with its instances. Several
+                    // instances under one parent = the quantity (4 screws in one mount).
+                    var byParent = {}, list = [];
+                    DX.members(body).forEach(function (m) {
+                        var inst = m['dseng:EngInstance'];
+                        inst = Array.isArray(inst) ? inst : (inst && inst.member) || [];
+                        inst.forEach(function (i) {
+                            var pid = i.parentObject && (i.parentObject.identifier || i.parentObject.id);
+                            if (!pid) return;
+                            if (!byParent[pid]) { byParent[pid] = { id: pid, qty: 0 }; list.push(byParent[pid]); }
+                            byParent[pid].qty++;
+                        });
+                    });
+                    return list;
+                });
+            }
+
+            // ---------------------------------------------------------- (4) All the way up
+            // Breadth-first: every item of one level, then the next level.
+            // g.items: id -> item details; g.parents: id -> [{ id, qty }]
+            function walk(rootId, maxDepth) {
+                var g = { root: rootId, items: {}, parents: {}, top: [] };
+                function level(ids, depth) {
+                    if (!ids.length || depth > maxDepth) return Promise.resolve();
+                    return DX.pool(ids, 4, parentsOf).then(function (results) {
+                        var next = [];
+                        ids.forEach(function (id, k) {
+                            g.parents[id] = results[k];
+                            results[k].forEach(function (p) {
+                                if (!g.items[p.id] && next.indexOf(p.id) < 0) next.push(p.id);
+                            });
+                        });
+                        if (!next.length) return;
+                        // One bulkfetch for the whole new level, not one call per parent.
+                        return DX.getItems(next).then(function (items) {
+                            items.forEach(function (it) { g.items[it.id] = it; });
+                            next.forEach(function (id) { if (!g.items[id]) g.items[id] = { id: id, label: id, title: '(no read access)' }; });
+                            return level(next, depth + 1);
+                        });
+                    });
+                }
+                return DX.getItems([rootId]).then(function (items) {
+                    if (!items[0]) throw new Error('Item not found, or you cannot read it.');
+                    g.items[rootId] = items[0];
+                    return level([rootId], 1);
+                }).then(function () {
+                    // Top-level = we asked for its parents and there were none.
+                    g.top = Object.keys(g.items).filter(function (id) {
+                        return id !== rootId && g.parents[id] && !g.parents[id].length;
+                    });
+                    return g;
+                });
+            }
+
+            // ---------------------------------------------------------- Drawing
+            // The changed item first; under each item, the items it is used in.
+            function treeHtml(g, id, qty) {
+                var it = g.items[id] || { label: id };
+                var ps = g.parents[id] || [];
+                var html = '<li class="lx-node"><b>' + DX.esc(it.label) + '</b> ' +
+                    '<span class="lx-muted">' + DX.esc(it.title) + ' \u00b7 ' + DX.esc(it.revision) + ' \u00b7 ' + DX.esc(it.state) + '</span>' +
+                    (qty ? '<span class="lx-tag">uses it x' + qty + '</span>' : '') +
+                    (g.top.indexOf(id) >= 0 ? '<span class="lx-tag lx-top">top-level product</span>' : '');
+                if (ps.length) {
+                    html += '<ul class="lx-tree">';
+                    ps.forEach(function (p) { html += treeHtml(g, p.id, p.qty); });
+                    html += '</ul>';
+                }
+                return html + '</li>';
+            }
+
+            function main(body) {
+                DX.setTitle('Lesson 5: Where-used');
+                if (!DX.hasPlatform()) {
+                    body.innerHTML = '<div class="lx lx-err">This lesson reads 3DSpace, so it needs 3DDashboard. Open it in a Run Your App tile.</div>';
+                    return;
+                }
+                body.innerHTML = '<div class="lx"><h3>Where-used</h3>' +
+                    '<div class="lx-drop" id="l5-drop">Drop a physical product here, or search below</div>' +
+                    '<div class="lx-row"><input type="text" id="l5-q" value="BRK-042" /><button type="button" id="l5-go">Search</button></div>' +
+                    '<div class="lx-results" id="l5-hits"></div><div id="l5-out"></div>' +
+                    '<h4>Calls made</h4><div class="lx-log" id="l5-log"></div></div>';
+                var $ = function (sel) { return body.querySelector(sel); };
+
+                DX.onCall = function (c) {
+                    $('#l5-log').textContent += c.method + ' ' + c.path.replace(/^\/resources\/v1\/modeler/, '\u2026') + '  ' + c.status + '  ' + c.ms + ' ms\n';
+                };
+
+                function analyze(id) {
+                    var maxDepth = parseInt(DX.getPref('maxDepth', '6'), 10);
+                    $('#l5-out').innerHTML = 'Walking up...';
+                    walk(id, maxDepth).then(function (g) {
+                        var count = Object.keys(g.items).length;
+                        $('#l5-out').innerHTML = '<div class="lx-sum"><div><b>' + count + '</b>items affected</div>' +
+                            '<div><b>' + g.top.length + '</b>top-level products</div></div>' +
+                            '<ul class="lx-tree lx-root">' + treeHtml(g, id, 0) + '</ul>';
+                    }, function (e) { $('#l5-out').innerHTML = '<div class="lx-err">' + DX.esc(e.message) + '</div>'; });
+                }
+
+                function search() {
+                    DX.search($('#l5-q').value).then(function (items) {
+                        $('#l5-hits').innerHTML = items.map(function (it) {
+                            return '<div class="lx-hit" data-id="' + DX.esc(it.id) + '"><b>' + DX.esc(it.label) + '</b> ' + DX.esc(it.title) + ' <span class="lx-muted">' + DX.esc(it.state) + '</span></div>';
+                        }).join('') || 'Nothing found.';
+                        var hits = body.querySelectorAll('.lx-hit');
+                        for (var i = 0; i < hits.length; i++) hits[i].onclick = function () { $('#l5-hits').innerHTML = ''; analyze(this.getAttribute('data-id')); };
+                    }, function (e) { $('#l5-hits').innerHTML = '<span class="lx-err">' + DX.esc(e.message) + '</span>'; });
+                }
+
+                return DX.contexts().then(function () {
+                    $('#l5-go').onclick = search;
+                    $('#l5-q').onkeydown = function (e) { if (e.keyCode === 13) search(); };
+                    return DX.droppable($('#l5-drop'), function (items) { if (items[0]) analyze(items[0].objectId); });
+                });
+            }
+
+            if (w) w.addEvent('onLoad', boot);
+            else if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
+            else boot();
+        })();
+        //]]>
+        </script>
+    </head>
+    <body>
+        <div id="root"><p>Loading...</p></div>
+    </body>
+</html>

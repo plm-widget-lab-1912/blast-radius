@@ -1,0 +1,225 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd">
+<!--
+    Lesson 6: collisions, other people's open Change Actions on the same parts.
+
+    NEW in this lesson
+      (1) The Change Action service (dslc): search lists Change Actions as bare addresses,
+          the details call gives each one's state, owner and proposed changes.
+      (2) Which Change Actions to read: the newest N on the platform plus your own.
+          (The list comes back oldest first, so "newest" = the end of it.)
+      (3) Open = not Complete, Cancelled or Rejected. A proposed change names the item it
+          changes in "where"; an item in our where-used set + an open CA = a collision.
+
+    The where-used walk is Lesson 5's, unchanged.
+-->
+<html xmlns="http://www.w3.org/1999/xhtml" xmlns:widget="http://www.netvibes.com/ns/">
+    <head>
+        <title>Lesson 6: Collisions</title>
+        <meta http-equiv="Content-Type" content="text/html; charset=utf-8" />
+        <meta name="author" content="Widget Lab" />
+        <meta name="description" content="Find open Change Actions that already touch the where-used items." />
+        <meta name="apiVersion" content="1.3" />
+
+        <widget:preferences>
+            <widget:preference name="securityContext" type="hidden" defaultValue="" />
+            <widget:preference name="maxDepth" type="range" label="Levels to walk up" defaultValue="6" min="1" max="10" step="1" />
+            <widget:preference name="caScan" type="text" label="Newest Change Actions to check" defaultValue="50" />
+        </widget:preferences>
+
+        <script type="text/javascript">
+        //<![CDATA[
+        (function () {
+            'use strict';
+
+            var FILES = ['../lib/dx.js'];
+            var CSS = '../lib/lesson.css';
+            var w = (typeof widget !== 'undefined' && widget && typeof widget.addEvent === 'function') ? widget : null;
+            var base = ((w && w.uwaUrl) || window.location.href).replace(/[?#].*$/, '').replace(/[^\/]*$/, '');
+            var CA = '/resources/v1/modeler/dslc/changeaction';
+
+            function boot() {
+                var link = document.createElement('link');
+                link.rel = 'stylesheet';
+                link.href = base + CSS;
+                document.getElementsByTagName('head')[0].appendChild(link);
+                (function next(i) {
+                    if (i >= FILES.length) return window.DX.start(main);
+                    var s = document.createElement('script');
+                    s.src = base + FILES[i] + '?v=1';
+                    s.onload = function () { next(i + 1); };
+                    s.onerror = function () { ((w && w.body) || document.body).innerHTML = 'Cannot load ' + base + FILES[i]; };
+                    document.getElementsByTagName('head')[0].appendChild(s);
+                })(0);
+            }
+
+            // ---------------------------------------------------------- From Lesson 5
+            function parentsOf(id) {
+                return DX.space().then(function (space) {
+                    return DX.call('POST', DX.ENG + '/locate', {
+                        referencedObjects: [{ source: space, type: 'dseng:EngItem', identifier: id, relativePath: DX.ENG + '/' + id }]
+                    });
+                }).then(function (body) {
+                    var byParent = {}, list = [];
+                    DX.members(body).forEach(function (m) {
+                        var inst = m['dseng:EngInstance'];
+                        inst = Array.isArray(inst) ? inst : (inst && inst.member) || [];
+                        inst.forEach(function (i) {
+                            var pid = i.parentObject && (i.parentObject.identifier || i.parentObject.id);
+                            if (!pid) return;
+                            if (!byParent[pid]) { byParent[pid] = { id: pid, qty: 0 }; list.push(byParent[pid]); }
+                            byParent[pid].qty++;
+                        });
+                    });
+                    return list;
+                });
+            }
+
+            function walk(rootId, maxDepth) {
+                var g = { root: rootId, items: {}, parents: {}, top: [] };
+                function level(ids, depth) {
+                    if (!ids.length || depth > maxDepth) return Promise.resolve();
+                    return DX.pool(ids, 4, parentsOf).then(function (results) {
+                        var next = [];
+                        ids.forEach(function (id, k) {
+                            g.parents[id] = results[k];
+                            results[k].forEach(function (p) { if (!g.items[p.id] && next.indexOf(p.id) < 0) next.push(p.id); });
+                        });
+                        if (!next.length) return;
+                        return DX.getItems(next).then(function (items) {
+                            items.forEach(function (it) { g.items[it.id] = it; });
+                            next.forEach(function (id) { if (!g.items[id]) g.items[id] = { id: id, label: id, title: '(no read access)' }; });
+                            return level(next, depth + 1);
+                        });
+                    });
+                }
+                return DX.getItems([rootId]).then(function (items) {
+                    if (!items[0]) throw new Error('Item not found, or you cannot read it.');
+                    g.items[rootId] = items[0];
+                    return level([rootId], 1);
+                }).then(function () {
+                    g.top = Object.keys(g.items).filter(function (id) { return id !== rootId && g.parents[id] && !g.parents[id].length; });
+                    return g;
+                });
+            }
+
+            // ---------------------------------------------------------- (1)(2) Read Change Actions
+            function idsOf(body) {
+                // Search answers { changeAction: [ { identifier, relativePath, ... } ] }
+                return ((body && body.changeAction) || DX.members(body)).map(function (r) { return r.identifier || r.id; });
+            }
+
+            function openChangeActions(newest) {
+                var all = DX.call('GET', CA + '/search?$top=1000').then(idsOf);
+                var mine = DX.login ? DX.call('GET', CA + '/search?$top=200&$searchStr=' + encodeURIComponent(DX.login)).then(idsOf, function () { return []; }) : Promise.resolve([]);
+                return Promise.all([all, mine]).then(function (r) {
+                    var ids = r[0].slice(-newest);                       // (2) newest N = the end of the list
+                    r[1].forEach(function (id) { if (ids.indexOf(id) < 0) ids.push(id); });
+                    return DX.pool(ids, 4, function (id) {
+                        return DX.call('GET', CA + '/' + id + '?$fields=proposedChanges').then(function (b) { return DX.members(b)[0]; }, function () { return null; });
+                    });
+                }).then(function (cas) {
+                    // (3) Keep the open ones.
+                    return cas.filter(function (ca) { return ca && !/^(complete|cancel|reject)/i.test(ca.state || ''); });
+                });
+            }
+
+            // ---------------------------------------------------------- (3) Match them to the graph
+            // Returns item id -> [Change Action] for the items in our where-used set.
+            function collisions(g, cas) {
+                var out = {};
+                cas.forEach(function (ca) {
+                    (ca.proposedChanges || []).forEach(function (p) {
+                        var id = p.where && (p.where.identifier || p.where.id);
+                        if (id && g.items[id]) (out[id] = out[id] || []).push(ca);
+                    });
+                });
+                return out;
+            }
+
+            // ---------------------------------------------------------- Drawing
+            function treeHtml(g, hits, id, qty) {
+                var it = g.items[id] || { label: id };
+                var html = '<li class="lx-node"><b>' + DX.esc(it.label) + '</b> <span class="lx-muted">' + DX.esc(it.title) + ' \u00b7 ' + DX.esc(it.state) + '</span>' +
+                    (qty ? '<span class="lx-tag">x' + qty + '</span>' : '') +
+                    (g.top.indexOf(id) >= 0 ? '<span class="lx-tag lx-top">top-level</span>' : '');
+                (hits[id] || []).forEach(function (ca) {
+                    html += '<span class="lx-tag lx-ca" title="' + DX.esc(ca.title) + '">' + DX.esc(ca.name) + ' \u00b7 ' + DX.esc(ca.state) + ' \u00b7 ' + DX.esc(ca.owner) + '</span>';
+                });
+                var ps = g.parents[id] || [];
+                if (ps.length) {
+                    html += '<ul class="lx-tree">';
+                    ps.forEach(function (p) { html += treeHtml(g, hits, p.id, p.qty); });
+                    html += '</ul>';
+                }
+                return html + '</li>';
+            }
+
+            function main(body) {
+                DX.setTitle('Lesson 6: Collisions');
+                if (!DX.hasPlatform()) {
+                    body.innerHTML = '<div class="lx lx-err">This lesson reads 3DSpace, so it needs 3DDashboard. Open it in a Run Your App tile.</div>';
+                    return;
+                }
+                body.innerHTML = '<div class="lx"><h3>Collisions</h3>' +
+                    '<div class="lx-drop" id="l6-drop">Drop a physical product here, or search below</div>' +
+                    '<div class="lx-row"><input type="text" id="l6-q" value="BRK-042" /><button type="button" id="l6-go">Search</button></div>' +
+                    '<div class="lx-results" id="l6-hits"></div><div id="l6-out"></div>' +
+                    '<h4>Calls made</h4><div class="lx-log" id="l6-log"></div></div>';
+                var $ = function (sel) { return body.querySelector(sel); };
+                DX.onCall = function (c) {
+                    $('#l6-log').textContent += c.method + ' ' + c.path.replace(/^\/resources\/v1\/modeler/, '\u2026') + '  ' + c.status + '  ' + c.ms + ' ms\n';
+                };
+
+                function analyze(id) {
+                    $('#l6-out').innerHTML = 'Walking up...';
+                    var graph;
+                    walk(id, parseInt(DX.getPref('maxDepth', '6'), 10)).then(function (g) {
+                        graph = g;
+                        $('#l6-out').innerHTML = 'Checking open Change Actions...';
+                        return openChangeActions(parseInt(DX.getPref('caScan', '50'), 10) || 50);
+                    }).then(function (cas) {
+                        var hits = collisions(graph, cas);
+                        var hitIds = Object.keys(hits);
+                        var list = hitIds.map(function (iid) {
+                            return '<li><b>' + DX.esc(graph.items[iid].label) + '</b> is in ' + hits[iid].map(function (ca) {
+                                return DX.esc(ca.name) + ' "' + DX.esc(ca.title) + '" (' + DX.esc(ca.state) + ', ' + DX.esc(ca.owner) + ')';
+                            }).join('; ') + '</li>';
+                        }).join('');
+                        $('#l6-out').innerHTML = '<div class="lx-sum"><div><b>' + Object.keys(graph.items).length + '</b>items affected</div>' +
+                            '<div><b>' + graph.top.length + '</b>top-level products</div>' +
+                            '<div><b>' + hitIds.length + '</b>items already in open Change Actions</div>' +
+                            '<div><b>' + cas.length + '</b>open Change Actions checked</div></div>' +
+                            (list ? '<h4>Collisions</h4><ul>' + list + '</ul>' : '') +
+                            '<h4>Where-used</h4><ul class="lx-tree lx-root">' + treeHtml(graph, hits, id, 0) + '</ul>';
+                    }).then(null, function (e) { $('#l6-out').innerHTML = '<div class="lx-err">' + DX.esc(e.message) + '</div>'; });
+                }
+
+                function search() {
+                    DX.search($('#l6-q').value).then(function (items) {
+                        $('#l6-hits').innerHTML = items.map(function (it) {
+                            return '<div class="lx-hit" data-id="' + DX.esc(it.id) + '"><b>' + DX.esc(it.label) + '</b> ' + DX.esc(it.title) + ' <span class="lx-muted">' + DX.esc(it.state) + '</span></div>';
+                        }).join('') || 'Nothing found.';
+                        var hits = body.querySelectorAll('.lx-hit');
+                        for (var i = 0; i < hits.length; i++) hits[i].onclick = function () { $('#l6-hits').innerHTML = ''; analyze(this.getAttribute('data-id')); };
+                    }, function (e) { $('#l6-hits').innerHTML = '<span class="lx-err">' + DX.esc(e.message) + '</span>'; });
+                }
+
+                return DX.contexts().then(function () {
+                    $('#l6-go').onclick = search;
+                    $('#l6-q').onkeydown = function (e) { if (e.keyCode === 13) search(); };
+                    return DX.droppable($('#l6-drop'), function (items) { if (items[0]) analyze(items[0].objectId); });
+                });
+            }
+
+            if (w) w.addEvent('onLoad', boot);
+            else if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
+            else boot();
+        })();
+        //]]>
+        </script>
+    </head>
+    <body>
+        <div id="root"><p>Loading...</p></div>
+    </body>
+</html>

@@ -12,7 +12,7 @@ Open it in a browser, or paste its URL into 3DDashboard > Run Your App:
 | 02-who-and-where | Platform modules: current user, the 3DSpace address | `br-platform.js` |
 | 03-first-call | A REST call with your login: security context, item search | `br-adapter-3dspace.js` |
 | 04-drag-and-drop | Dropping a part from another app (3DXContent) | `br-platform.js` |
-| 05-where-used | Walking parents up to the top-level products | `br-adapter-3dspace.js`, `br-engine.js` |
+| 05-where-used | Walking parents up to the top-level products; the CSRF token; the shared helper file lib/dx.js | `br-adapter-3dspace.js`, `br-engine.js` |
 | 06-collisions | Open Change Actions touching those parts | `br-adapter-3dspace.js` |
 | 07-vue | The screen as a Vue app with one reactive store | `br-ui.js` |
 | 08-adapters | Same engine, live or demo data | `br-adapter-demo.js`, `br-engine.js` |
