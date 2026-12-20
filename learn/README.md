@@ -5,7 +5,10 @@ One address runs all of them, with a lesson picker at the top:
 
 `https://plm-widget-lab-1912.github.io/blast-radius/learn/widget.html`
 
-Or open a single lesson in a browser, or paste its URL into 3DDashboard > Run Your App:
+Register it as an Additional App (Platform Management > Additional Apps > Widget, with this URL).
+Run Your App loads it too, but from Lesson 2 on the platform lookups never answer in a Run Your App tile.
+
+Or open a single lesson in a browser, or register a single lesson's URL:
 
 `https://plm-widget-lab-1912.github.io/blast-radius/learn/<lesson>/widget.html`
 

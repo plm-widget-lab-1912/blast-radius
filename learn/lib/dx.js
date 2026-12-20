@@ -85,7 +85,7 @@
   // require() as a Promise: DX.amd(['DS/WAFData/WAFData']).then(function (m) { m[0]... })
   DX.amd = function (mods) {
     return new Promise(function (resolve, reject) {
-      if (!DX.hasPlatform()) return reject(new Error('This needs 3DDashboard: open the lesson in a Run Your App tile.'));
+      if (!DX.hasPlatform()) return reject(new Error('This needs 3DDashboard: open the lesson in a dashboard tile (registered as an Additional App).'));
       window.require(mods, function () { resolve(Array.prototype.slice.call(arguments)); }, function (e) { reject(e instanceof Error ? e : new Error(String(e))); });
     });
   };
@@ -97,7 +97,7 @@
     });
   };
 
-  // The tile's own platform id, if it has one (Run Your App tiles may not).
+  // The tile's own platform id, if it has one.
   function tilePlatform() {
     if (!inDashboard) return null;
     try { return W.getValue('x3dPlatformId') || null; } catch (e) { return null; }

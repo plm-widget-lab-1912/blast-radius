@@ -128,7 +128,7 @@
                 steps = [];
                 // (1) The AMD loader is a global called require. No loader = not in a dashboard.
                 if (typeof window.require !== 'function' || typeof window.define !== 'function') {
-                    fail('The DS modules exist only inside 3DDashboard. Open this lesson in a Run Your App tile.');
+                    fail('The DS modules exist only inside 3DDashboard. Open this lesson in a dashboard tile (register it as an Additional App).');
                     return;
                 }
                 progress('Loading the DS modules');

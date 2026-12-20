@@ -63,7 +63,7 @@
     if (current) current.unmount();
     body.innerHTML = '<div class="lx" id="l7-app"></div>';
     if (!DX.hasPlatform()) {
-      body.innerHTML = '<div class="lx lx-err">This lesson reads 3DSpace, so it needs 3DDashboard. Open it in a Run Your App tile.</div>';
+      body.innerHTML = '<div class="lx lx-err">This lesson reads 3DSpace, so it needs 3DDashboard. Open it in a dashboard tile (register it as an Additional App).</div>';
       return;
     }
 
