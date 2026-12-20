@@ -138,10 +138,14 @@
 
                 window.require(['DS/WAFData/WAFData', 'DS/PlatformAPI/PlatformAPI', 'DS/i3DXCompassServices/i3DXCompassServices'], function (WAFData, PlatformAPI, Compass) {
                     WAF = WAFData;
-                    Compass.getServiceUrl({
+                    var platformId = w.getValue('x3dPlatformId') || PlatformAPI.getTenant() || null;
+                    var answered = false;
+                    // Without a time limit, a call that never answers leaves the tile waiting forever.
+                    setTimeout(function () { if (!answered) $('#l3-results').innerHTML = '<span class="err">No answer from the platform about the 3DSpace address after 15 s.</span>'; }, 15000);
+                    var cfg = {
                         serviceName: '3DSpace',
-                        platformId: w.getValue('x3dPlatformId') || PlatformAPI.getTenant(),
                         onComplete: function (r) {
+                            answered = true;
                             space = String(typeof r === 'string' ? r : (r && r.length ? r[0].url : r.url)).replace(/\/+$/, '');
                             loadContexts().then(function (list) {
                                 var saved = w.getValue('securityContext');
@@ -157,8 +161,10 @@
                                 $('#l3-results').innerHTML = '<span class="err">' + esc(e.message) + '</span>';
                             });
                         },
-                        onFailure: function (e) { $('#l3-results').innerHTML = '<span class="err">No 3DSpace: ' + esc(e) + '</span>'; }
-                    });
+                        onFailure: function (e) { answered = true; $('#l3-results').innerHTML = '<span class="err">No 3DSpace: ' + esc(e) + '</span>'; }
+                    };
+                    if (platformId) cfg.platformId = platformId;   // only when known
+                    Compass.getServiceUrl(cfg);
                 });
             }
 

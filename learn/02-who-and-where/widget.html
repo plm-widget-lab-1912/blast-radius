@@ -72,43 +72,73 @@
                 w.body.innerHTML = html + '</div>';
             }
 
+            // Progress shown in the tile, so a step that never answers is visible.
+            var steps = [];
+            function draw() {
+                var html = '<div class="l2"><h3>Who and where</h3>';
+                for (var i = 0; i < steps.length; i++) html += '<div>' + esc(steps[i].state) + ' ' + esc(steps[i].text) + '</div>';
+                w.body.innerHTML = html + '</div>';
+            }
+            function progress(text) { steps.push({ text: text, state: '...' }); draw(); }
+            function done(state) { steps[steps.length - 1].state = state; draw(); }
+            function fail(msg) {
+                w.body.innerHTML = '<div class="l2"><h3>Who and where</h3><p class="err">' + esc(msg) + '</p></div>';
+            }
+
+            // A platform call that answers through onComplete/onFailure, with a time limit:
+            // without one, a call that never answers leaves the tile waiting forever.
+            function ask(fnName, Compass, cfg, seconds, onAnswer, onNoAnswer) {
+                var finished = false;
+                var timer = setTimeout(function () { if (!finished) { finished = true; onNoAnswer('no answer after ' + seconds + ' s'); } }, seconds * 1000);
+                cfg.onComplete = function (r) { if (finished) return; finished = true; clearTimeout(timer); try { onAnswer(r); } catch (e) { fail(fnName + ' answered, but reading it failed: ' + e.message); } };
+                cfg.onFailure = function (e) { if (finished) return; finished = true; clearTimeout(timer); onNoAnswer(String(e && (e.message || e))); };
+                Compass[fnName](cfg);
+            }
+
             function start() {
                 w.setTitle('Lesson 2: Who and where');
+                steps = [];
                 // (1) The AMD loader is a global called require. No loader = not in a dashboard.
                 if (typeof window.require !== 'function' || typeof window.define !== 'function') {
-                    w.body.innerHTML = '<div class="l2"><h3>Who and where</h3><p class="err">The DS modules exist only inside 3DDashboard. ' +
-                        'Open this lesson in a Run Your App tile.</p></div>';
+                    fail('The DS modules exist only inside 3DDashboard. Open this lesson in a Run Your App tile.');
                     return;
                 }
-                w.body.innerHTML = '<div class="l2">Asking the platform...</div>';
+                progress('Loading the DS modules');
 
                 // (1) Ask for modules by name; the loader calls you back with them, in the same order.
                 window.require(['DS/PlatformAPI/PlatformAPI', 'DS/i3DXCompassServices/i3DXCompassServices'], function (PlatformAPI, Compass) {
-                    // (2) Synchronous: the user is already known to the dashboard.
-                    var user = PlatformAPI.getUser() || {};
-                    // The tile also knows its tenant; PlatformAPI.getTenant() is the fallback.
-                    var platformId = w.getValue('x3dPlatformId') || PlatformAPI.getTenant();
+                    try {
+                        done('ok');
+                        // (2) Synchronous: the user is already known to the dashboard.
+                        var user = PlatformAPI.getUser() || {};
+                        // The tile also knows its tenant; PlatformAPI.getTenant() is the fallback.
+                        var platformId = null;
+                        try { platformId = w.getValue('x3dPlatformId'); } catch (e) { platformId = null; }
+                        if (!platformId) platformId = PlatformAPI.getTenant() || null;
+                        progress('Asking for the 3DSpace address' + (platformId ? ' of ' + platformId : ''));
 
-                    // (3) Asynchronous: the answer comes in onComplete. Depending on the release it
-                    //     is a string, an array of {platformId, url} or an object, so handle all three.
-                    Compass.getServiceUrl({
-                        serviceName: '3DSpace',
-                        platformId: platformId,
-                        onComplete: function (r) {
-                            var space = typeof r === 'string' ? r : (r && r.length ? r[0].url : (r && r.url));
-                            Compass.getPlatformServices({
-                                onComplete: function (all) {
-                                    var mine = null;
-                                    for (var i = 0; all && i < all.length; i++) if (all[i].platformId === platformId) mine = all[i];
-                                    show(user, platformId, space, mine);
-                                },
-                                onFailure: function () { show(user, platformId, space, null); }
-                            });
-                        },
-                        onFailure: function (e) {
-                            w.body.innerHTML = '<div class="l2 err">No 3DSpace address: ' + esc(e) + '</div>';
-                        }
-                    });
+                        // (3) Asynchronous: the answer comes in onComplete. Depending on the release it
+                        //     is a string, an array of {platformId, url} or an object, so handle all three.
+                        var cfg = { serviceName: '3DSpace' };
+                        if (platformId) cfg.platformId = platformId;   // only when known: undefined can confuse it
+                        ask('getServiceUrl', Compass, cfg, 15, function (r) {
+                            var space = typeof r === 'string' ? r : (r && r.length ? (r[0] && r[0].url) : (r && r.url));
+                            if (r && r.length && platformId) for (var i = 0; i < r.length; i++) if (r[i].platformId === platformId) space = r[i].url;
+                            if (!space) { fail('The platform answered, but with no 3DSpace address: ' + JSON.stringify(r)); return; }
+                            done('ok');
+                            progress('Listing all services');
+                            // The full list is a bonus: if it doesn't come, show the rest anyway.
+                            ask('getPlatformServices', Compass, {}, 15, function (all) {
+                                var mine = null;
+                                for (var i = 0; all && i < all.length; i++) if (!platformId || all[i].platformId === platformId) { mine = all[i]; if (platformId) break; }
+                                show(user, platformId, space, mine);
+                            }, function () { show(user, platformId, space, null); });
+                        }, function (why) { fail('No 3DSpace address (' + why + ').'); });
+                    } catch (e) {
+                        fail('Error: ' + e.message);
+                    }
+                }, function (err) {
+                    fail('The DS modules could not be loaded: ' + (err && err.message || err));
                 });
             }
 
