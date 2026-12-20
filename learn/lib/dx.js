@@ -97,31 +97,62 @@
     });
   };
 
+  // The tile's own platform id, if it has one (Run Your App tiles may not).
+  function tilePlatform() {
+    if (!inDashboard) return null;
+    try { return W.getValue('x3dPlatformId') || null; } catch (e) { return null; }
+  }
+
   DX.platformId = function () {
     return DX.amd(['DS/PlatformAPI/PlatformAPI']).then(function (m) {
-      var id = null;
-      if (inDashboard) { try { id = W.getValue('x3dPlatformId'); } catch (e) { id = null; } }
-      return id || m[0].getTenant() || null;
+      return tilePlatform() || m[0].getTenant() || null;
     });
   };
 
+  // The 3DSpace address, asked the way that works in every kind of tile:
+  // a platform id only if the tile has one; getServiceUrl gets 10 s, then the
+  // address is read from the full service list (getPlatformServices) instead.
   var spaceUrl = null;
   DX.space = function () {
     if (spaceUrl) return Promise.resolve(spaceUrl);
     return Promise.all([DX.amd(['DS/i3DXCompassServices/i3DXCompassServices']), DX.platformId()]).then(function (r) {
-      var Compass = r[0][0], platformId = r[1];
+      var Compass = r[0][0], wanted = r[1], own = tilePlatform();
       return new Promise(function (resolve, reject) {
+        var finished = false, fellBack = false;
+        function finish(e, url) {
+          if (finished) return;
+          finished = true;
+          if (e) return reject(e);
+          spaceUrl = String(url).replace(/\/+$/, '');
+          resolve(spaceUrl);
+        }
+        function fromList(why) {
+          if (fellBack || finished) return;
+          fellBack = true;
+          var t = setTimeout(function () { finish(new Error('No 3DSpace address: getServiceUrl ' + why + ', and getPlatformServices gave no answer after 15 s.')); }, 15000);
+          Compass.getPlatformServices({
+            onComplete: function (all) {
+              clearTimeout(t);
+              var url = null;
+              for (var i = 0; all && i < all.length; i++) if (all[i] && all[i]['3DSpace'] && (!wanted || all[i].platformId === wanted || !url)) url = all[i]['3DSpace'];
+              if (url) finish(null, url); else finish(new Error('No 3DSpace address: getServiceUrl ' + why + ', and the service list has no 3DSpace.'));
+            },
+            onFailure: function (e) { clearTimeout(t); finish(new Error('No 3DSpace address: getServiceUrl ' + why + ', getPlatformServices failed (' + e + ').')); }
+          });
+        }
+        var t1 = setTimeout(function () { fromList('gave no answer after 10 s'); }, 10000);
         var cfg = {
           serviceName: '3DSpace',
           onComplete: function (x) {
-            var url = typeof x === 'string' ? x : (x && x.length ? x[0].url : (x && x.url));
-            if (!url) return reject(new Error('This platform has no 3DSpace service.'));
-            spaceUrl = String(url).replace(/\/+$/, '');
-            resolve(spaceUrl);
+            clearTimeout(t1);
+            var url = typeof x === 'string' ? x : null;
+            if (x && x.length && typeof x !== 'string') { for (var i = 0; i < x.length; i++) if (x[i] && x[i].url && (!wanted || x[i].platformId === wanted || !url)) url = x[i].url; }
+            else if (x && x.url) url = x.url;
+            if (url) finish(null, url); else fromList('answered without an address');
           },
-          onFailure: function (e) { reject(new Error('No 3DSpace address: ' + e)); }
+          onFailure: function (e) { clearTimeout(t1); fromList('failed (' + e + ')'); }
         };
-        if (platformId) cfg.platformId = platformId;
+        if (own) cfg.platformId = own;
         Compass.getServiceUrl(cfg);
       });
     });

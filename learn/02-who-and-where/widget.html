@@ -82,17 +82,45 @@
             function progress(text) { steps.push({ text: text, state: '...' }); draw(); }
             function done(state) { steps[steps.length - 1].state = state; draw(); }
             function fail(msg) {
-                w.body.innerHTML = '<div class="l2"><h3>Who and where</h3><p class="err">' + esc(msg) + '</p></div>';
+                if (steps.length) steps[steps.length - 1].state = 'failed:';
+                draw();
+                w.body.firstChild.innerHTML += '<p class="err">' + esc(msg) + '</p>';
             }
 
-            // A platform call that answers through onComplete/onFailure, with a time limit:
-            // without one, a call that never answers leaves the tile waiting forever.
-            function ask(fnName, Compass, cfg, seconds, onAnswer, onNoAnswer) {
-                var finished = false;
-                var timer = setTimeout(function () { if (!finished) { finished = true; onNoAnswer('no answer after ' + seconds + ' s'); } }, seconds * 1000);
-                cfg.onComplete = function (r) { if (finished) return; finished = true; clearTimeout(timer); try { onAnswer(r); } catch (e) { fail(fnName + ' answered, but reading it failed: ' + e.message); } };
-                cfg.onFailure = function (e) { if (finished) return; finished = true; clearTimeout(timer); onNoAnswer(String(e && (e.message || e))); };
-                Compass[fnName](cfg);
+            // The 3DSpace address, asked the way that works in every kind of tile:
+            //  - pass a platform id only if the tile itself has one (x3dPlatformId);
+            //  - give getServiceUrl 10 s; if it stays silent, read 3DSpace from the full
+            //    service list (getPlatformServices) instead.
+            // done(error, url)
+            function find3DSpace(Compass, tilePlatform, wanted, done) {
+                var finished = false, fellBack = false;
+                function finish(e, url) { if (!finished) { finished = true; done(e, url ? String(url).replace(/\/+$/, '') : null); } }
+                function fromList(why) {
+                    if (fellBack || finished) return;
+                    fellBack = true;
+                    var t = setTimeout(function () { finish(new Error('No 3DSpace address: getServiceUrl ' + why + ', and getPlatformServices gave no answer after 15 s.')); }, 15000);
+                    Compass.getPlatformServices({
+                        onComplete: function (all) {
+                            clearTimeout(t);
+                            var url = null;
+                            for (var i = 0; all && i < all.length; i++) if (all[i] && all[i]['3DSpace'] && (!wanted || all[i].platformId === wanted || !url)) url = all[i]['3DSpace'];
+                            if (url) finish(null, url); else finish(new Error('No 3DSpace address: getServiceUrl ' + why + ', and the service list has no 3DSpace.'));
+                        },
+                        onFailure: function (e) { clearTimeout(t); finish(new Error('No 3DSpace address: getServiceUrl ' + why + ', getPlatformServices failed (' + e + ').')); }
+                    });
+                }
+                var cfg = { serviceName: '3DSpace' };
+                if (tilePlatform) cfg.platformId = tilePlatform;
+                var t1 = setTimeout(function () { fromList('gave no answer after 10 s'); }, 10000);
+                cfg.onComplete = function (r) {
+                    clearTimeout(t1);
+                    var url = typeof r === 'string' ? r : null;
+                    if (r && r.length && typeof r !== 'string') { for (var i = 0; i < r.length; i++) if (r[i] && r[i].url && (!wanted || r[i].platformId === wanted || !url)) url = r[i].url; }
+                    else if (r && r.url) url = r.url;
+                    if (url) finish(null, url); else fromList('answered without an address');
+                };
+                cfg.onFailure = function (e) { clearTimeout(t1); fromList('failed (' + e + ')'); };
+                Compass.getServiceUrl(cfg);
             }
 
             function start() {
@@ -111,29 +139,32 @@
                         done('ok');
                         // (2) Synchronous: the user is already known to the dashboard.
                         var user = PlatformAPI.getUser() || {};
-                        // The tile also knows its tenant; PlatformAPI.getTenant() is the fallback.
-                        var platformId = null;
-                        try { platformId = w.getValue('x3dPlatformId'); } catch (e) { platformId = null; }
-                        if (!platformId) platformId = PlatformAPI.getTenant() || null;
-                        progress('Asking for the 3DSpace address' + (platformId ? ' of ' + platformId : ''));
+                        // The tile may know its tenant (x3dPlatformId); PlatformAPI.getTenant() is the fallback.
+                        var tilePlatform = null, tenant = null;
+                        try { tilePlatform = w.getValue('x3dPlatformId') || null; } catch (e) { tilePlatform = null; }
+                        try { tenant = PlatformAPI.getTenant() || null; } catch (e) { tenant = null; }
+                        var platformId = tilePlatform || tenant;
+                        progress('Asking for the 3DSpace address (tile platform: ' + (tilePlatform || 'none') + ', getTenant: ' + (tenant || 'none') + ')');
 
-                        // (3) Asynchronous: the answer comes in onComplete. Depending on the release it
-                        //     is a string, an array of {platformId, url} or an object, so handle all three.
-                        var cfg = { serviceName: '3DSpace' };
-                        if (platformId) cfg.platformId = platformId;   // only when known: undefined can confuse it
-                        ask('getServiceUrl', Compass, cfg, 15, function (r) {
-                            var space = typeof r === 'string' ? r : (r && r.length ? (r[0] && r[0].url) : (r && r.url));
-                            if (r && r.length && platformId) for (var i = 0; i < r.length; i++) if (r[i].platformId === platformId) space = r[i].url;
-                            if (!space) { fail('The platform answered, but with no 3DSpace address: ' + JSON.stringify(r)); return; }
+                        // (3) Asynchronous: the answer comes in a callback, later. Depending on the
+                        //     release it is a string, a list of {platformId, url} or an object.
+                        find3DSpace(Compass, tilePlatform, platformId, function (err, space) {
+                            if (err) { fail(err.message); return; }
                             done('ok');
                             progress('Listing all services');
                             // The full list is a bonus: if it doesn't come, show the rest anyway.
-                            ask('getPlatformServices', Compass, {}, 15, function (all) {
-                                var mine = null;
-                                for (var i = 0; all && i < all.length; i++) if (!platformId || all[i].platformId === platformId) { mine = all[i]; if (platformId) break; }
-                                show(user, platformId, space, mine);
-                            }, function () { show(user, platformId, space, null); });
-                        }, function (why) { fail('No 3DSpace address (' + why + ').'); });
+                            var shown = false;
+                            var t = setTimeout(function () { if (!shown) { shown = true; show(user, platformId, space, null); } }, 15000);
+                            Compass.getPlatformServices({
+                                onComplete: function (all) {
+                                    if (shown) return; shown = true; clearTimeout(t);
+                                    var mine = null;
+                                    for (var i = 0; all && i < all.length; i++) if (!mine || all[i].platformId === platformId) mine = all[i];
+                                    show(user, platformId, space, mine);
+                                },
+                                onFailure: function () { if (shown) return; shown = true; clearTimeout(t); show(user, platformId, space, null); }
+                            });
+                        });
                     } catch (e) {
                         fail('Error: ' + e.message);
                     }

@@ -102,6 +102,42 @@
                 });
             }
 
+            // The 3DSpace address, asked the way that works in every kind of tile:
+            //  - pass a platform id only if the tile itself has one (x3dPlatformId);
+            //  - give getServiceUrl 10 s; if it stays silent, read 3DSpace from the full
+            //    service list (getPlatformServices) instead.
+            // done(error, url)
+            function find3DSpace(Compass, tilePlatform, wanted, done) {
+                var finished = false, fellBack = false;
+                function finish(e, url) { if (!finished) { finished = true; done(e, url ? String(url).replace(/\/+$/, '') : null); } }
+                function fromList(why) {
+                    if (fellBack || finished) return;
+                    fellBack = true;
+                    var t = setTimeout(function () { finish(new Error('No 3DSpace address: getServiceUrl ' + why + ', and getPlatformServices gave no answer after 15 s.')); }, 15000);
+                    Compass.getPlatformServices({
+                        onComplete: function (all) {
+                            clearTimeout(t);
+                            var url = null;
+                            for (var i = 0; all && i < all.length; i++) if (all[i] && all[i]['3DSpace'] && (!wanted || all[i].platformId === wanted || !url)) url = all[i]['3DSpace'];
+                            if (url) finish(null, url); else finish(new Error('No 3DSpace address: getServiceUrl ' + why + ', and the service list has no 3DSpace.'));
+                        },
+                        onFailure: function (e) { clearTimeout(t); finish(new Error('No 3DSpace address: getServiceUrl ' + why + ', getPlatformServices failed (' + e + ').')); }
+                    });
+                }
+                var cfg = { serviceName: '3DSpace' };
+                if (tilePlatform) cfg.platformId = tilePlatform;
+                var t1 = setTimeout(function () { fromList('gave no answer after 10 s'); }, 10000);
+                cfg.onComplete = function (r) {
+                    clearTimeout(t1);
+                    var url = typeof r === 'string' ? r : null;
+                    if (r && r.length && typeof r !== 'string') { for (var i = 0; i < r.length; i++) if (r[i] && r[i].url && (!wanted || r[i].platformId === wanted || !url)) url = r[i].url; }
+                    else if (r && r.url) url = r.url;
+                    if (url) finish(null, url); else fromList('answered without an address');
+                };
+                cfg.onFailure = function (e) { clearTimeout(t1); fromList('failed (' + e + ')'); };
+                Compass.getServiceUrl(cfg);
+            }
+
             function start() {
                 w.setTitle('Lesson 4: Drag and drop');
                 w.body.innerHTML = '<div class="l4"><h3>Drag and drop</h3>' +
@@ -123,11 +159,12 @@
                 window.require(['DS/DataDragAndDrop/DataDragAndDrop', 'DS/WAFData/WAFData', 'DS/PlatformAPI/PlatformAPI', 'DS/i3DXCompassServices/i3DXCompassServices'],
                     function (DnD, WAFData, PlatformAPI, Compass) {
                         WAF = WAFData;
-                        platformId = w.getValue('x3dPlatformId') || PlatformAPI.getTenant();
-                        Compass.getServiceUrl({
-                            serviceName: '3DSpace', platformId: platformId,
-                            onComplete: function (r) { space = String(typeof r === 'string' ? r : (r && r.length ? r[0].url : r.url)).replace(/\/+$/, ''); },
-                            onFailure: function () { $('#l4-item').innerHTML = '<span class="err">No 3DSpace address.</span>'; }
+                        var tilePlatform = null;
+                        try { tilePlatform = w.getValue('x3dPlatformId') || null; } catch (e) { tilePlatform = null; }
+                        platformId = tilePlatform || PlatformAPI.getTenant();
+                        find3DSpace(Compass, tilePlatform, platformId, function (err, url) {
+                            if (err) { $('#l4-item').innerHTML = '<span class="err">' + esc(err.message) + '</span>'; return; }
+                            space = url;
                         });
                         // (1) The platform's drop zone: it understands drops from every app.
                         DnD.droppable(zone, {

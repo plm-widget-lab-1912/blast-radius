@@ -117,7 +117,7 @@
                 area.appendChild(host);
                 host.innerHTML = '<div style="padding:12px;font:13px Arial,sans-serif">Loading ' + LESSONS[i][1] + '...</div>';
                 current = null;
-                fetch(url + '?v=3', { cache: 'no-cache' }).then(function (r) {
+                fetch(url + '?v=4', { cache: 'no-cache' }).then(function (r) {
                     if (!r.ok) throw new Error('HTTP ' + r.status + ' for ' + url);
                     return r.text();
                 }).then(function (src) {
